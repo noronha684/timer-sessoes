@@ -9905,6 +9905,31 @@ checkNewRecords(true); // semeia a base dos recordes (silencioso)
 if (!h2IsOwner()) { const st = document.querySelector('[data-panel="semestre"]'); if (st) st.style.display = 'none'; }
 restoreTimerState();
 
+// ===== Virada de dia com o app ABERTO =====
+// O app desktop vive 24/7 na bandeja e a página nunca recarrega — a regra
+// "sessão pausada de outro dia fecha" (restoreTimerState) só rodava no boot,
+// então o timer pausado de ontem amanhecia na tela. No flip de data:
+// - sessão PAUSADA de ontem fecha creditando o dia em que rodou (at = início,
+//   mesma semântica do restore) e o timer abre zerado;
+// - sessão ATIVA (rodando) segue — foco vivo não se mata; ela se auto-conclui
+//   no vencimento creditando o dia de início pelo `at` determinístico;
+// - UI do dia (Hoje/Histórico/Plano/display) re-renderiza pro dia novo.
+let _dayRollKey = dateKey(new Date());
+function checkDayRollover() {
+  const hoje = dateKey(new Date());
+  if (hoje === _dayRollKey) return false;
+  _dayRollKey = hoje;
+  if (state.running && state.paused) {
+    finishSession(false, { suppressAlert: true, at: state.sessionId || state.startedAt });
+  }
+  try { renderToday(); } catch {}
+  try { if (typeof renderHistory === 'function') renderHistory(); } catch {}
+  try { if (typeof updateDisplay === 'function') updateDisplay(); } catch {}
+  try { if (typeof renderPlano === 'function') renderPlano(); } catch {}
+  return true;
+}
+setInterval(checkDayRollover, 60000); // pega a meia-noite e também o acordar do PC
+
 // Atalhos do app (manifest shortcuts / deep links: ?tab=history, ?quickstart=50)
 (function () {
   try {

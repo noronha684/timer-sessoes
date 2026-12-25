@@ -4993,12 +4993,16 @@ function renderHeatmap() {
   if (g) g.scrollLeft = g.scrollWidth; // abre mostrando as semanas RECENTES (o fim do ano)
 }
 // ===== Evolução semanal: barras por semana do semestre + média móvel de 4 semanas =====
-// Semana = seg–dom; numeração casa com o plano (s1 = semana de 29/jun). Tudo derivado.
+// Semana = seg–dom; numeração casa com o plano VIGENTE (s1 = 1ª semana do plano).
+// Entre planos (plano novo ainda não começou): últimas 26 semanas. Tudo derivado.
 function computeWeeklyEvo() {
   const history = loadHistory();
   const dayTotal = (k) => history[k] ? Object.values(history[k]).reduce((a, b) => a + b, 0) : 0;
-  const mon0 = new Date(2026, 5, 29); // segunda da semana 1 do plano (29/jun)
   const monNow = mondayOf(new Date());
+  const planMon = (H2_WEEKPLAN[0] && H2_WEEKPLAN[0].s) ? mondayOf(new Date(H2_WEEKPLAN[0].s + 'T00:00:00')) : null;
+  let mon0;
+  if (planMon && monNow >= planMon) mon0 = planMon;
+  else { mon0 = new Date(monNow); mon0.setDate(mon0.getDate() - 25 * 7); }
   const semanas = [];
   for (let m = new Date(mon0); m <= monNow; m.setDate(m.getDate() + 7)) {
     let total = 0;
@@ -8261,37 +8265,10 @@ const H2_MACRO = [
 ];
 const H2_MONTHS = ['Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 // Plano de execução semana a semana — H2/2026 (do PDF Plano_Semanal_2H26). s/e = janela ISO p/ destacar a semana corrente.
-const H2_WEEKPLAN = [
-  { n: 1,  d: '30/jun–04/jul', s: '2026-06-30', e: '2026-07-04', t: 'Empresa nova', w: 'Fechar o calendário completo de releases do 2T26 (todas as datas por name).\nAbrir o histórico e a estrutura do modelo da Empresa Nova #1 (P&L + fluxo + valuation do zero).\nSexta: revisão semanal (20 min).' },
-  { n: 2,  d: '06–10/jul',     s: '2026-07-06', e: '2026-07-10', t: 'Empresa nova', w: 'SEG 06/07: enviar o update de sentimento (posicionamento/convicção do book).\nEmpresa Nova #1: P&L histórico e premissas operacionais; esqueleto do fluxo de caixa.\nComeçar a redação da tese/nota de iniciação em paralelo.' },
-  { n: 3,  d: '14–18/jul',     s: '2026-07-14', e: '2026-07-18', t: 'Empresa nova', w: 'Empresa Nova #1: fechar valuation (DCF + múltiplos), preço-alvo e recomendação; rascunho completo da nota.\nATÉ SEX 17/07: concluir e submeter a AUTOAVALIAÇÃO (pronta até quinta 16/07 pra revisar sem correria).' },
-  { n: 4,  d: '21–25/jul',     s: '2026-07-21', e: '2026-07-25', t: 'Empresa nova', w: 'Empresa Nova #1: revisar, checar números e ENTREGAR a nota de iniciação (1 de ≥3). Buffer 26–28/jul se estourar.\nSEX 24/07: concluir a AVALIAÇÃO DOS PARES (reservar ~1h antes do prazo).\nPreparar templates de earnings preview (delta vs. consenso) para o 2T26.' },
-  { n: 5,  d: '28/jul–01/ago', s: '2026-07-28', e: '2026-08-01', t: 'Balanços',     w: 'INÍCIO BALANÇOS 2T26 — primeiros releases 29–30/jul.\nPreview publicado ANTES de cada release.\nUpdate do modelo em ≤48h (Core) / ≤5 dias úteis (demais Tier 1).' },
-  { n: 6,  d: '04–08/ago',     s: '2026-08-04', e: '2026-08-08', t: 'Balanços',     w: 'PICO DE BALANÇOS: vários names reportam por dia — atualização ágil dos modelos.\nGuidance vs. consenso Bloomberg; marcar x em cada modelo concluído.\nNão iniciar nada novo esta semana.' },
-  { n: 7,  d: '11–15/ago',     s: '2026-08-11', e: '2026-08-15', t: 'Balanços',     w: 'Fim do pico do 2T26: últimos releases e updates.\nFechar 100% dos Tier 1 com o último tri incorporado (KR1.1).\nGuardar previsto vs. reportado para o cálculo do MAPE.' },
-  { n: 8,  d: '18–22/ago',     s: '2026-08-18', e: '2026-08-22', t: 'Análise',      w: 'Calcular o MAPE do EBITDA 2T26 dos 10 Tier 1 (meta ≤8%).\nReportar mediana, p75 e erro por subsetor.\nDocumentar onde errei e por quê.' },
-  { n: 9,  d: '25–29/ago',     s: '2026-08-25', e: '2026-08-29', t: 'Análise',      w: 'Reprecificar bull/bear de cada Tier 1 pós-resultado.\nAvançar a assimetria (O3): preço de long E de short.\nRevisão mensal de agosto + kill/pause/continue.' },
-  { n: 10, d: '01–05/set',     s: '2026-09-01', e: '2026-09-05', t: 'Empresa nova', w: 'Empresa Nova #2: abrir o modelo do zero (histórico + estrutura).\nJanela boa porque está fora de balanços.' },
-  // Semanas 11–26 REESCRITAS no replanejamento de 09/set/26: metas novas = iniciar
-  // Orizon (ORVR3), Motiva (MOTV3) e EcoRodovias (ECOR3); metas O1–O7 canceladas.
-  // Motiva primeiro (paga o custo do template de rodovias), EcoRodovias vira clone.
-  { n: 11, d: '08–12/set',     s: '2026-09-08', e: '2026-09-12', t: 'Empresa nova', w: 'REPLANEJAMENTO: metas novas = iniciar Orizon, Motiva e EcoRodovias.\nORVR3: retomar o modelo (V5) — projetar 2026+ e montar o bloco ROIC.\nSexta: revisão semanal (20 min).' },
-  { n: 12, d: '15–19/set',     s: '2026-09-15', e: '2026-09-19', t: 'Empresa nova', w: 'ORVR3: fechar valuation (DCF + múltiplos), preço-alvo e recomendação.\nRascunho completo da nota de iniciação.' },
-  { n: 13, d: '22–26/set',     s: '2026-09-22', e: '2026-09-26', t: 'Empresa nova', w: 'ORVR3: revisar números e ENTREGAR a nota de iniciação (1 de 3).\nBuffer da semana: pendências do modelo.' },
-  { n: 14, d: '29/set–03/out', s: '2026-09-29', e: '2026-10-03', t: 'Empresa nova', w: 'MOTV3: abrir o TEMPLATE de rodovias do zero (histórico + estrutura por concessão).\nO template é o caro — ECOR3 depois vira clone.\nRevisão mensal de setembro.' },
-  { n: 15, d: '06–10/out',     s: '2026-10-06', e: '2026-10-10', t: 'Empresa nova', w: 'MOTV3: premissas operacionais (tráfego, tarifas, capex por concessão) e esqueleto do fluxo.' },
-  { n: 16, d: '13–17/out',     s: '2026-10-13', e: '2026-10-17', t: 'Empresa nova', w: 'MOTV3: fechar valuation e preço-alvo; rascunho da nota de iniciação.' },
-  { n: 17, d: '20–24/out',     s: '2026-10-20', e: '2026-10-24', t: 'Empresa nova', w: 'MOTV3: ENTREGAR a nota de iniciação (2 de 3).\nFechar o calendário de releases do 3T26 — última semana calma antes da temporada.' },
-  { n: 18, d: '27–31/out',     s: '2026-10-27', e: '2026-10-31', t: 'Balanços',     w: 'INÍCIO BALANÇOS 3T26: updates dos modelos do book (Core ≤48h).\nRevisão mensal de outubro.' },
-  { n: 19, d: '03–07/nov',     s: '2026-11-03', e: '2026-11-07', t: 'Balanços',     w: 'PICO DE BALANÇOS 3T26: atualização ágil dos modelos do book.\nNão iniciar nada novo esta semana.' },
-  { n: 20, d: '10–14/nov',     s: '2026-11-10', e: '2026-11-14', t: 'Balanços',     w: 'Fim do pico do 3T26: últimos updates do book, sem pressa de abrir nada novo.\nBuffer da temporada.' },
-  { n: 21, d: '17–21/nov',     s: '2026-11-17', e: '2026-11-21', t: 'Empresa nova', w: 'ECOR3: abrir o modelo como CLONE do template Motiva (histórico por concessão).' },
-  { n: 22, d: '24–28/nov',     s: '2026-11-24', e: '2026-11-28', t: 'Empresa nova', w: 'ECOR3: premissas próprias por concessão (tráfego, tarifas, capex) e fluxo.\nRevisão mensal de novembro.' },
-  { n: 23, d: '01–05/dez',     s: '2026-12-01', e: '2026-12-05', t: 'Empresa nova', w: 'ECOR3: fechar valuation e preço-alvo; rascunho da nota de iniciação.' },
-  { n: 24, d: '08–12/dez',     s: '2026-12-08', e: '2026-12-12', t: 'Empresa nova', w: 'ECOR3: revisar números e ENTREGAR a nota de iniciação (3 de 3 — fecha a meta do semestre) até 12/dez.\nConferência: book atualizado com o 3T26.' },
-  { n: 25, d: '15–19/dez',     s: '2026-12-15', e: '2026-12-19', t: 'Cadência',     w: 'Levar as 3 iniciações ao PM como teses acionáveis.\nRetrospectiva do H2/2026: o que funcionou, erros documentados; handoff para o H1/2027.' },
-  { n: 26, d: '22–31/dez',     s: '2026-12-22', e: '2026-12-31', t: 'Cadência',     w: 'Fechar o semestre: post-mortems e metas do H1/2027.\nEncerrar.' },
-];
+// Seed do dono: até dez/26 era o plano H2/2026 (26 semanas do PDF + replanejamento de
+// set/26) — APOSENTADO na limpeza de 25/dez/26 a pedido do Gabriel. O fallback agora é o
+// próprio plano em branco de H1/2027; o plano de cada conta vem do doc (planStart/planWeeks).
+const H2_WEEKPLAN = h2BuildWeeks('2027-01-04', 26);
 function h2PlanTok(t) {
   return t === 'Empresa nova' ? H2_TOK.green
     : t === 'Balanços' ? H2_TOK.red
@@ -8299,20 +8276,15 @@ function h2PlanTok(t) {
     : t === 'Deep work' ? H2_TOK.purple
     : H2_TOK.gray; // Cadência
 }
-// OKRs H2/2026 — REPLANEJADOS em 09/set/26: as metas O1–O7 originais foram
-// CANCELADAS pelo Gabriel; o semestre passa a ter um objetivo único (O8) com as
-// 3 iniciações. Códigos novos (O8/KR8.x) de propósito: os overrides editados no
-// app (obj_/te_/okr_ dos códigos antigos) ficam órfãos em vez de vazar texto velho.
-const H2_OBJ_DEFS = {
-  "O8": "Replanejamento de setembro: iniciar cobertura de Orizon (ORVR3), Motiva (MOTV3) e EcoRodovias (ECOR3) — cada name com modelo completo, nota de iniciação e preço-alvo. (Metas O1–O7 originais canceladas em 09/set/26.)",
-};
+// OKRs: seed VAZIO desde 25/dez/26 — as metas de 2026 (O1–O7 originais e o O8 do
+// replanejamento de setembro) foram limpas a pedido do Gabriel. Objetivos e KRs
+// novos nascem pelo "+ Adicionar objetivo" do app (customs no doc h2Plan); o
+// handler zera overrides órfãos do mesmo código (obj_/te_/okr_ de O1–O8 antigos
+// podem sobreviver em docs) pra meta nova não nascer com texto de 2026.
+const H2_OBJ_DEFS = {};
 // Objetivos sem KR numérico (qualitativos)
 const H2_OBJ_QUAL = {};
-const H2_KR_DEFS = [
-  {"code": "KR8.1", "fam": "O8", "op": true, "baseline": "modelo em curso (V5)", "meta": "1/1", "atualSeed": "0/1", "leadSeed": "Bloco diário no modelo até a entrega: projetar 2026+, montar o bloco ROIC, fechar valuation.", "body": "ORVR3 (Orizon): completar o modelo — projeção 2026+, bloco ROIC, valuation — e ENTREGAR a nota de iniciação com tese, recomendação e preço-alvo. Alvo: semana 13 (26/set)."},
-  {"code": "KR8.2", "fam": "O8", "op": true, "baseline": "0/1", "meta": "1/1", "atualSeed": "0/1", "leadSeed": "Semanas 14–17: template de rodovias do zero (histórico e premissas POR CONCESSÃO — tráfego, tarifa, capex, prazo).", "body": "MOTV3 (Motiva): construir o TEMPLATE de rodovias do zero (o custo é do template — EcoRodovias depois clona) e ENTREGAR a nota de iniciação com preço-alvo. Alvo: semana 17 (24/out), antes da temporada 3T26."},
-  {"code": "KR8.3", "fam": "O8", "op": true, "baseline": "0/1", "meta": "1/1", "atualSeed": "0/1", "leadSeed": "Pós-pico do 3T26: clonar o template Motiva (sem. 21) e trocar premissas por concessão.", "body": "ECOR3 (EcoRodovias): montar o modelo como CLONE do template Motiva, com premissas próprias por concessão, e ENTREGAR a nota de iniciação com preço-alvo. Alvo: semana 24 (12/dez) — fecha a meta 3/3 do semestre."},
-];
+const H2_KR_DEFS = [];
 const H2_COV_DEFS = [
   { t: 'SAPR11', sub: 'Saneamento', tier: 2, earn: '13/08', nota: 'A que preço comprar', st: 'updated', note: '1T26', star: false },
   { t: 'SBSP3', sub: 'Saneamento', tier: 1, earn: '12/08', nota: 'URAE-2', st: 'updated', note: '1T26', star: false },
@@ -8325,16 +8297,16 @@ const H2_COV_DEFS = [
   { t: 'ALUP11', sub: 'Transmissão', tier: 2, earn: '06/08', nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: '', star: false },
   { t: 'EQTL3', sub: 'Integrada', tier: 1, earn: '12/08', nota: 'Pd (Fator X) + receitas irrecuperáveis', st: 'updated', note: '1T26', star: false },
   { t: 'ENGI11', sub: 'Integrada', tier: 1, earn: '06/08', nota: 'Pd (Fator X) + receitas irrecuperáveis', st: 'update', note: 'parou no 1T25', star: false },
-  { t: 'CPFE3', sub: 'Integrada', tier: 1, earn: '13/08', nota: 'Distribuição — clone barato', st: 'fromzero', note: 'replanejado set/26 — sem data', star: false },
-  { t: 'CMIG4', sub: 'Integrada', tier: 1, earn: '07/08', nota: 'Risco político pós-eleição', st: 'fromzero', note: 'cancelado no replanejamento set/26 — fica pro H1/27', star: false },
+  { t: 'CPFE3', sub: 'Integrada', tier: 1, earn: '13/08', nota: 'Distribuição — clone barato', st: 'fromzero', note: '', star: false },
+  { t: 'CMIG4', sub: 'Integrada', tier: 1, earn: '07/08', nota: 'Risco político pós-eleição', st: 'fromzero', note: '', star: false },
   { t: 'CPLE3', sub: 'Integrada', tier: 1, earn: '05/08', nota: 'Core: carrego + dividend yield (posição ativa)', st: 'updated', note: '1T26', star: false },
   { t: 'AXIA3', sub: 'Integrada', tier: 1, earn: '05/08', nota: 'Preço de energia + dividendo', st: 'updated', note: '1T26', star: false },
-  { t: 'LIGT3', sub: 'Integrada', tier: 3, earn: '—', nota: 'Pós-RJ', st: 'fromzero', note: 'cancelado no replanejamento set/26', star: false },
-  { t: 'PASS3', sub: 'Integrada', tier: 3, earn: '13/08', nota: 'Radar; o preço já precifica o EDGE?', st: 'fromzero', note: 'cancelado no replanejamento set/26', star: false },
-  { t: 'MOTV3', sub: 'Infra', tier: 3, earn: '29/07', nota: 'Iniciação de cobertura (replanejamento set/26)', st: 'fromzero', note: '★ meta do semestre — template rodovias, entregar sem. 17 (24/out)', star: true },
-  { t: 'ECOR3', sub: 'Infra', tier: 3, earn: '30/07', nota: 'Iniciação de cobertura (replanejamento set/26)', st: 'fromzero', note: '★ meta do semestre — clone do template Motiva, entregar sem. 24 (12/dez)', star: true },
+  { t: 'LIGT3', sub: 'Integrada', tier: 3, earn: '—', nota: 'Pós-RJ', st: 'fromzero', note: '', star: false },
+  { t: 'PASS3', sub: 'Integrada', tier: 3, earn: '13/08', nota: 'Radar; o preço já precifica o EDGE?', st: 'fromzero', note: '', star: false },
+  { t: 'MOTV3', sub: 'Infra', tier: 3, earn: '29/07', nota: 'Template de rodovias', st: 'fromzero', note: '', star: false },
+  { t: 'ECOR3', sub: 'Infra', tier: 3, earn: '30/07', nota: 'Clone do template de rodovias', st: 'fromzero', note: '', star: false },
   { t: 'AMBP3', sub: 'Waste', tier: 3, earn: '—', nota: 'Distressed — não modelar', st: 'watch', note: '', star: false },
-  { t: 'ORVR3', sub: 'Waste', tier: 1, earn: '13/08', nota: 'Iniciação de cobertura (pós-M&A Holding Vital)', st: 'fromzero', note: '★ meta do semestre — completar V5 e entregar sem. 13 (26/set)', star: true },
+  { t: 'ORVR3', sub: 'Waste', tier: 1, earn: '13/08', nota: 'Iniciação de cobertura (pós-M&A Holding Vital)', st: 'fromzero', note: '', star: false },
 ];
 const H2_SC_DEFS = [
   { dim: 'Resultado', q: 'Gerei impacto?', metric: 'Teses aprovadas em comitê; hit rate das calls; P&L attribution' },
@@ -8513,11 +8485,9 @@ function h2WkItemsArr(D) { return Array.isArray(D.h2WkItems) ? D.h2WkItems : [];
 function h2WkFirstWeeks() {
   const seen = new Set(), out = new Set();
   // Plano gerado: 1ª semana de CADA mês (chave ano-mês, plano pode cruzar o ano).
-  // Seed do dono mantém o recorte m>=7 (mudar realocaria recorrentes já criados).
   H2_WEEKPLAN.forEach(x => {
-    const mk = _h2CustomPlan ? x.s.slice(0, 7) : +x.s.slice(5, 7);
-    const skip = !_h2CustomPlan && +x.s.slice(5, 7) < 7;
-    if (!skip && !seen.has(mk)) { seen.add(mk); out.add(x.n); }
+    const mk = x.s.slice(0, 7); // ano-mês (plano pode cruzar o ano)
+    if (!seen.has(mk)) { seen.add(mk); out.add(x.n); }
   });
   return out;
 }
@@ -9535,7 +9505,7 @@ function h2SecOkrs(D) {
   const ns = D['northstar'] != null ? D['northstar'] : 'Gerar alpha no fundo com minha cobertura de energia';
   return `<div class="h2-sec">
     <div class="h2-eyebrow">01 · objetivos & key results</div>
-    <h1 class="h2-h1">OKRs — 2H26</h1>
+    <h1 class="h2-h1">OKRs</h1>
     <p class="h2-lead">O score é <b style="color:var(--text-muted)">output</b>: calculado de onde o Atual está no caminho Baseline → Meta (0,7–1,0 = sucesso). Você só atualiza o Atual. <b style="color:var(--text-muted)">Regra do 1,5×:</b> multiplique toda estimativa de tempo por 1,5 antes de comprometer prazo (corrige o otimismo sistemático).</p>
     <div class="h2-card" style="box-shadow:inset 3px 0 0 var(--accent)">
       <div class="h2-eyebrow" style="color:var(--accent)">North Star do semestre</div>
@@ -9586,7 +9556,15 @@ function bindH2Okrs(c) {
     const D = loadH2();
     const customs = h2CustomObjs(D);
     const nums = Object.keys(H2_OBJ_DEFS).concat(customs).map(o => parseInt(o.slice(1)) || 0);
-    const oid = 'O' + (Math.max(...nums) + 1);
+    // seed vazio + nenhum custom: Math.max() de lista vazia é -Infinity → piso 0 (1º = O1)
+    const num = Math.max(0, ...nums) + 1;
+    const oid = 'O' + num;
+    // gesto do usuário: zera overrides órfãos de um O/KR antigo com o MESMO código
+    // (ex.: obj_O1/okr_KR1.x de 2026) pra meta nova não nascer com texto velho
+    delete D['obj_' + oid];
+    for (const k of Object.keys(D)) {
+      if (k.startsWith('okr_KR' + num + '.') || k.startsWith('te_KR' + num + '.') || k.startsWith('te_O' + num)) delete D[k];
+    }
     D.h2CustomObjs = customs.concat([oid]);
     saveH2(D);
     renderH2Section();

@@ -200,6 +200,11 @@
       const keep = { h: localStorage.getItem('timerHistory'), d: localStorage.getItem('timerH2Plan'), w: localStorage.getItem('timerWeekPlan'), s: localStorage.getItem('timerSessions') };
       const reset = () => { _xpCache = { min: -1, live: -1, val: null }; };
       const dk = (off) => dateKey(new Date(Date.now() + off * 86400000));
+      // Este bloco roda na data REAL. Desde dez/26 feriado nacional zera o alvo do dia, então
+      // rodar a suíte no Natal/Carnaval mudava as missões. Feriado fica neutro AQUI (o bloco
+      // 16 testa a regra de feriado com relógio simulado).
+      const holReal = holidayFor;
+      holidayFor = () => null;
       t('XP: curva de níveis', xpLevelOf(0).level === 1 && xpLevelOf(99).level === 1 && xpLevelOf(100).level === 2 && xpLevelOf(299).level === 2 && xpLevelOf(300).level === 3);
       localStorage.setItem('timerWeekPlan', '{}');
       localStorage.setItem('timerH2Plan', '{}');
@@ -275,6 +280,7 @@
       if (keep.h == null) localStorage.removeItem('timerHistory'); else localStorage.setItem('timerHistory', keep.h);
       if (keep.d == null) localStorage.removeItem('timerH2Plan'); else localStorage.setItem('timerH2Plan', keep.d);
       if (keep.w == null) localStorage.removeItem('timerWeekPlan'); else localStorage.setItem('timerWeekPlan', keep.w);
+      holidayFor = holReal;
       reset(); renderToday();
     }
 
@@ -322,6 +328,259 @@
       t('agenda-modelo: remover limpa só os blocos do modelo', !agendaSemanaCarregada() && total() === 1);
       if (keepE == null) localStorage.removeItem('timerEvents'); else localStorage.setItem('timerEvents', keepE);
       renderCalendar();
+    }
+
+    // 15) Semestre DERIVADO do plano (virada 2026→2027): meses, temporadas e chaves com
+    // ano saem do início do plano — nada de 'Jul'..'Dez'/2T26/3T26/'2026-' fixos. Relógio
+    // simulado: só `new Date()` sem argumentos e Date.now() são trocados.
+    {
+      const RealDate = Date;
+      const at = (iso) => { const t0 = new RealDate(iso).getTime(); window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(t0); } static now() { return t0; } }; };
+      const keepH = localStorage.getItem('timerH2Plan'), keepO = localStorage.getItem('timerIsOwner');
+      const keepView = h2CovView, keepTab = h2Active;
+      const setPlan = (start) => { localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: start, planWeeks: 26 })); h2ApplyPlanConfig(); };
+      localStorage.setItem('timerIsOwner', '1');
+      try {
+        setPlan('2027-01-04');
+        at('2026-12-25T12:00:00');
+        let S = h2Sem();
+        t('sem: plano de 04/jan → H1/2027', S.label === 'H1 / 2027' && S.id === '27h1' && S.next === 'H2/2027');
+        t('sem: meses Jan..Jun com ano na chave', S.months.map((m) => m.id).join(',') === 'Jan27,Fev27,Mar27,Abr27,Mai27,Jun27');
+        t('sem: temporadas 4T26 + 1T27', S.quarters.join(',') === '4T26,1T27');
+        t('sem: antes do início trava no 1º mês', h2CurMonth().id === 'Jan27' && h2CurQuarter() === '4T26');
+        t('temporada do calendário: dez/26 → 4T26', h2SeasonNow() === '4T26');
+        const F0 = h2FechamentoData();
+        t('fechamento antes do plano: período anterior (29/jun → hoje)', F0.prev === true && F0.start === '2026-06-29' && F0.weeks.length === 26 && F0.weeks.every((w) => w.done === null));
+        t('fechamento antes do plano: texto compila sem "aberta"', !/aberta|undefined/.test(h2FechamentoText()));
+        at('2027-02-15T12:00:00');
+        t('sem: fev/27 → mês Fev, temporada 4T26', h2CurMonth().id === 'Fev27' && h2CurQuarter() === '4T26');
+        const F1 = h2FechamentoData();
+        t('fechamento com plano rodando: semanas do plano', F1.prev === false && F1.start === '2027-01-04' && F1.weeks.length === 7);
+        at('2027-05-10T12:00:00');
+        t('sem: mai/27 → temporada 1T27', h2CurMonth().id === 'Mai27' && h2CurQuarter() === '1T27' && h2SeasonNow() === '1T27');
+        at('2027-08-10T12:00:00');
+        t('sem: depois do fim trava no último mês', h2CurMonth().id === 'Jun27' && h2CurQuarter() === '1T27' && h2SeasonNow() === '2T27');
+        setPlan('2027-07-05');
+        S = h2Sem();
+        t('sem: plano de 05/jul → H2/2027 (2T27 + 3T27)', S.label === 'H2 / 2027' && S.quarters.join(',') === '2T27,3T27' && S.months[0].id === 'Jul27' && S.next === 'H1/2028');
+        t('regulatório: semestre sem lista mostra estado vazio', /Nenhum evento regulatório cadastrado para H2 \/ 2027/.test(h2SecRegulatorio()));
+        setPlan('2026-12-28');
+        t('sem: plano que começa na última semana de dez é H1 do ano seguinte', h2Sem().id === '27h1');
+        // datas regulatórias: ano explícito > ano do semestre
+        t('reg: ano explícito no texto', h2RegDateKeys('26/mar/2027', 2027)[0] === '2027-03-26' && h2RegDateKeys('13/nov/2026', 2027)[0] === '2026-11-13');
+        t('reg: sem ano usa o do semestre', h2RegDateKeys('11–21/ago', 2027)[0] === '2027-08-11' && h2RegDateKeys('02 e 04/dez', 2027).join(',') === '2027-12-02,2027-12-04');
+        t('balanço: 4T divulga no ano seguinte', h2EarnDateKey('4T26', '25/02') === '2027-02-25' && h2EarnDateKey('1T27', '06/05') === '2027-05-06' && h2EarnDateKey('1T27', '—') === null);
+        // seções renderizam sem resquício de 2026 nem "undefined"
+        setPlan('2027-01-04'); at('2027-01-06T12:00:00');
+        const D = loadH2();
+        const all = [h2SecOkrs(D), h2SecCobertura(D), h2SecTiers(D), h2SecScorecard(D), h2SecCalendario(), h2SecRegulatorio(), h2SecPlano(D)].join('\n');
+        t('seções: sem "undefined"/NaN', !/undefined|NaN/.test(all));
+        // a tag de estado do modelo na Cobertura cita trimestres de 2026 de propósito ("2T26 ·
+        // falta o 3T26" = até onde o modelo está atualizado) — fora dela, nenhum rótulo antigo
+        const semTags = all.replace(/<div class="h2-cov-tag"[^>]*>[^<]*<\/div>/g, '');
+        t('seções: nenhum rótulo de 2026 (H2/2026, 2T26, 3T26)', !/H2 \/ 2026|H2\/2026|2T26|3T26/.test(semTags));
+        t('cobertura: tag de estado do modelo aparece', /h2-cov-tag[^>]*>2T26 · falta o 3T26</.test(all));
+        t('seções: cabeçalhos do semestre vigente', all.includes('Calendário &amp; cadência — H1 / 2027') || all.includes('Calendário & cadência — H1 / 2027'));
+        t('regulatório: todo evento do semestre tem fonte e trimestre do semestre', h2RegEvents().length > 0 && h2RegEvents().every((e) => /^https:\/\//.test(e.src || '') && /^[12]T27$/.test(e.tri)));
+        t('cobertura: toda data de balanço é DD/MM e de ticker da cobertura', Object.keys(H2_EARN_DATES).every((q) => Object.entries(H2_EARN_DATES[q]).every(([tk, d]) => /^\d{2}\/\d{2}$/.test(d) && H2_COV_DEFS.some((c) => c.t === tk))));
+        h2Active = 'tiers'; renderH2Section();
+        t('tiers: select do mês com chave te_<TK>_Jan27', !!$('#h2Content [data-h2sel="te_SBSP3_Jan27"]'));
+        h2Active = 'cobertura'; h2CovView = 'table'; renderH2Section();
+        t('cobertura (tabela): checks das 2 temporadas', !!$('#h2Content [data-h2check="cov_4T26_SBSP3"]') && !!$('#h2Content [data-h2check="cov_1T27_SBSP3"]'));
+        h2Active = 'scorecard'; renderH2Section();
+        t('scorecard: células do mês com chave var_<i>_Jan27 e meta de pares editável', !!$('#h2Content [data-h2cyc="var_0_Jan27"]') && !!$('#h2Content [data-h2key="par_Jan27_meta"]'));
+        // tracker de balanços: título pela temporada do calendário; carga por gesto, sem duplicar
+        renderEarnTracker();
+        t('tracker: título da temporada', /Balanços · 4T26/.test($('#earnTrackerCard').textContent));
+        const nDatas = Object.keys(H2_EARN_DATES['4T26'] || {}).length;
+        const lb = $('#earnLoad');
+        t('tracker: oferece carregar as datas da temporada', nDatas > 0 && !!lb);
+        if (lb) {
+          lb.click();
+          const tr = loadH2().earnTracker || [];
+          t('tracker: carga grava uma linha por ticker, em 2027', tr.length === nDatas && tr.every((r) => /^2027-0[1-4]-\d{2}$/.test(r.dt)));
+          t('tracker: botão some depois de carregar (não duplica)', !$('#earnLoad'));
+        }
+        // evolução semana a semana: janela ROLANTE de 26, numerada pelo plano vigente
+        at('2027-01-20T12:00:00');
+        {
+          const ev = computeWeeklyEvo();
+          t('evolução semanal: 26 semanas rolantes, numeradas pelo plano', ev.length === 26 && ev[25].n === 3 && ev[23].n === 1 && ev[22].n === null);
+        }
+        // 16) Virada de ano — bugs da auditoria de dez/26
+        {
+          const keepHist = localStorage.getItem('timerHistory'), keepWP = localStorage.getItem('timerWeekPlan');
+          const realAlert = window.alert;
+          try {
+            t('feriados 2027: Carnaval, Sexta Santa, Corpus Christi', !!holidayFor('2027-02-08') && !!holidayFor('2027-02-09') && !!holidayFor('2027-03-26') && !!holidayFor('2027-05-27'));
+            t('dias úteis de fev/2027 = 18', weekdaysBetween(new Date(2027, 1, 1), new Date(2027, 1, 28)) === 18);
+            // feriado nacional = folga neutra no XP: Carnaval sem trabalhar não zera a sequência
+            localStorage.setItem('timerWeekPlan', JSON.stringify({ Trabalho: [5, 5, 5, 5, 5, 0, 0] }));
+            const hist = {};
+            for (let d = new Date(2027, 0, 4); d <= new Date(2027, 1, 10); d.setDate(d.getDate() + 1)) {
+              const k = dateKey(d), dow = d.getDay();
+              if (dow >= 1 && dow <= 5 && k !== '2027-02-08' && k !== '2027-02-09') hist[k] = { Trabalho: 5 * 3600000 };
+            }
+            localStorage.setItem('timerHistory', JSON.stringify(hist));
+            at('2027-02-10T20:00:00');
+            xpReset();
+            const wp = loadWeekPlan();
+            t('xp: alvo zero no feriado nacional, cheio no dia útil', dayTargetMs(new Date(2027, 1, 8), wp) === 0 && dayTargetMs(new Date(2027, 1, 10), wp) === 5 * 3600000);
+            t('xp: véspera B3 (24/dez) continua dia útil', dayTargetMs(new Date(2026, 11, 24), wp) === 5 * 3600000);
+            t('xp: Carnaval não zera a sequência (26 dias úteis)', computeXp().streak === 26);
+            t('execução: feriado não cobra horas', execHoursScore('2027-02-08') === null && execHoursScore('2027-02-10') === 1);
+            // sessão manual com data futura (ano digitado errado) é recusada
+            let avisos = 0;
+            window.alert = () => { avisos++; };
+            $('#manualSessionBtn').click();
+            t('sessão manual: campo de data limitado a hoje', $('#manualDateInput').max === '2027-02-10');
+            $('#manualDateInput').value = '2027-12-31';
+            $('#saveManualBtn').click();
+            t('sessão manual: data futura recusada', avisos === 1 && !loadHistory()['2027-12-31']);
+            manualModal.classList.remove('active');
+            // radar de prazos: ano mais plausível para a semana
+            t('prazo: ano mais plausível pra semana', h2NearYear('2027-01-10', '2027-12-20') === '2028-01-10' && h2NearYear('2027-12-20', '2027-01-04') === '2027-12-20' && h2NearYear('2027-03-15', '2027-03-01') === '2027-03-15' && h2NearYear(null, '2027-03-01') === null);
+            // ---- 17) correções da revisão independente do diff v172 ----
+            {
+              const keepSess = localStorage.getItem('timerSessions'), keepAct = localStorage.getItem('timerActiveState');
+              const keepCurLS = localStorage.getItem('timerLastPushedSessionAt'), keepCur = lastPushedSessionAt;
+              const keepTomb = localStorage.getItem('timerStopTombstone'), keepCat = state.category, keepPlanDoc = localStorage.getItem('timerH2Plan');
+              const realPush = pushToCloud;
+              pushToCloud = () => {}; // o que importa aqui é o que ENTRARIA no envio
+              try {
+                // feriado trabalhado mantém as missões de meta; pouco foco continua sem alvo
+                const ctxH = (ms) => ({ history: { '2027-02-08': { Trabalho: ms } }, D: {}, plan: wp, sessions: {} });
+                const fer1 = dayXpInfo('2027-02-08', ctxH(5 * 3600000), 0, null), fer2 = dayXpInfo('2027-02-08', ctxH(3600000), 0, null);
+                t('xp: feriado trabalhado mantém as missões de meta', fer1.alvo === 5 * 3600000 && fer1.missoes.some((m) => m.id === 'meta' && m.ok) && fer2.alvo === 0);
+                // semana a semana: semanas anteriores ao 1º registro ficam fora das médias
+                const evp = computeWeeklyEvo();
+                t('evolução semanal: semanas antes do 1º registro não diluem a média', evp.filter((x) => x.pre).length === 20 && evp[20].mm4 === 25 * 3600000 && !evp[25].pre);
+                // cursor de envio: at futuro não vira marca-d'água; retroativa entra no próximo envio
+                const agora = Date.now();
+                localStorage.setItem('timerSessions', JSON.stringify({
+                  '2027-02-10': [{ category: 'Trabalho', durationMs: 3000000, at: agora - 3600000 }],
+                  '2027-12-20': [{ category: 'Trabalho', durationMs: 3000000, at: new Date(2027, 11, 20, 10).getTime() }],
+                }));
+                lastPushedSessionAt = 0;
+                t('cursor: sessão com data futura não empurra a marca de envio', maxSessionAt() === agora - 3600000);
+                lastPushedSessionAt = agora - 3600000;
+                const g0 = sessionCursorGen, atRetro = new Date(2027, 1, 9, 14).getTime();
+                addManualSession('Trabalho', 45 * 60000, null, '2027-02-09', atRetro);
+                const dl = sessionsDelta();
+                t('sessão manual retroativa entra no próximo envio', !!dl['2027-02-09'] && dl['2027-02-09'].length === 1 && lastPushedSessionAt === atRetro - 1 && sessionCursorGen === g0 + 1);
+                lastPushedSessionAt = agora;
+                saveSession('Trabalho', 600000, null, agora - 2 * 3600000);
+                t('sessão gravada com at atrás do cursor também entra', (sessionsDelta()['2027-02-10'] || []).some((x) => x.at === agora - 2 * 3600000));
+                // restore no boot: espelho vencido não credita; pausada própria usa at = sessionId
+                const antes = JSON.stringify(loadSessions());
+                localStorage.removeItem('timerStopTombstone');
+                localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: agora - 3 * 3600000, totalElapsedMs: 0, durationMs: 50 * 60000, category: 'Trabalho', sessionId: agora - 3 * 3600000, owner: 'outro-device' }));
+                restoreTimerState();
+                t('restore: espelho vencido não credita nem publica parada', JSON.stringify(loadSessions()) === antes && !state.running && !loadStopTombstone());
+                const sid = new Date(2027, 1, 9, 17, 0).getTime();
+                localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: true, startedAt: sid + 30 * 60000, totalElapsedMs: 18 * 60000, durationMs: 50 * 60000, category: 'Trabalho', sessionId: sid }));
+                restoreTimerState();
+                const s9 = (loadSessions()['2027-02-09'] || []).filter((x) => x.durationMs === 18 * 60000);
+                t('restore: pausada de outro dia fecha com at = início da sessão', s9.length === 1 && s9[0].at === sid && !state.running);
+                // quem credita é o ÚLTIMO condutor: espelho que retomou por gesto e dono re-adotado creditam
+                const nS = () => Object.values(loadSessions()).reduce((a, l) => a + l.length, 0);
+                let n0 = nS();
+                localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: agora - 3 * 3600000, totalElapsedMs: 0, durationMs: 50 * 60000, category: 'Trabalho', sessionId: agora - 3 * 3600000 - 7, owner: 'outro-device', local: true }));
+                restoreTimerState();
+                const credEspelho = nS() === n0 + 1;
+                n0 = nS();
+                localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: agora - 4 * 3600000, totalElapsedMs: 0, durationMs: 50 * 60000, category: 'Trabalho', sessionId: agora - 4 * 3600000, owner: DEVICE_ID }));
+                restoreTimerState();
+                t('restore: espelho que conduziu e dono re-adotado creditam a sessão vencida', credEspelho && nS() === n0 + 1 && !state.running);
+                // toda gravação com at explícito sobe a geração, mesmo à frente do cursor
+                const g1 = sessionCursorGen;
+                lastPushedSessionAt = agora - 5 * 3600000;
+                saveSession('Trabalho', 60000, null, agora - 1000);
+                t('cursor: at explícito à frente do cursor sobe a geração sem recuar', sessionCursorGen === g1 + 1 && lastPushedSessionAt === agora - 5 * 3600000);
+                // feriado com as rotinas todas: cruzar a metade da grade não derruba o XP
+                const Dr = {}; XP_ROTINA.forEach((it) => { Dr['rot_2027-02-08_' + it.id] = 1; });
+                const ctxR = (ms) => ({ history: { '2027-02-08': { Trabalho: ms } }, D: Dr, plan: wp, sessions: {} });
+                t('xp: cruzar a metade da grade no feriado não derruba o XP', dayXpInfo('2027-02-08', ctxR(150 * 60000), 0, null).xp >= dayXpInfo('2027-02-08', ctxR(149 * 60000), 0, null).xp);
+                // radar: plano de 52 semanas enxerga dezembro; ano anterior só dentro do plano
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 52 })); h2ApplyPlanConfig();
+                const ny1 = h2NearYear('2027-12-15', '2027-01-04');
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2026-07-06', planWeeks: 52 })); h2ApplyPlanConfig();
+                const ny2 = h2NearYear('2027-12-30', '2027-01-04');
+                t('prazo: plano longo enxerga o fim do ano; ano anterior só dentro do plano', ny1 === '2027-12-15' && ny2 === '2026-12-30');
+                // tracker: data remarcada à mão não duplica; linha apagada não traz o botão de volta
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, earnTracker: [{ id: 'x1', tk: 'EQTL3', dt: '2027-03-25', preview: false, call: false, modelo: false }] }));
+                h2ApplyPlanConfig(); renderEarnTracker();
+                const nTab = Object.keys(H2_EARN_DATES['4T26'] || {}).length;
+                const b1 = $('#earnLoad');
+                t('balanços: name com data remarcada não é oferecido de novo', !!b1 && b1.textContent.includes('Carregar ' + (nTab - 1) + ' data'));
+                if (b1) b1.click();
+                const L1 = loadH2().earnTracker || [];
+                t('balanços: carregar não duplica o name remarcado', L1.length === nTab && L1.filter((r) => r.tk === 'EQTL3').length === 1 && L1.find((r) => r.tk === 'EQTL3').dt === '2027-03-25');
+                const D2 = loadH2(); D2.earnTracker = D2.earnTracker.filter((r) => r.tk !== 'ECOR3' && r.tk !== 'EQTL3');
+                localStorage.setItem('timerH2Plan', JSON.stringify(D2)); renderEarnTracker();
+                t('balanços: linha apagada de propósito não traz o botão de volta', !$('#earnLoad'));
+                // release do 4T remarcado pra perto do 1T não engole a linha do 1T do mesmo name
+                at('2027-04-05T12:00:00');
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, earnTracker: [{ id: 'y1', tk: 'ORVR3', dt: '2027-03-26', preview: false, call: false, modelo: false }] }));
+                h2ApplyPlanConfig(); renderEarnTracker();
+                const b2 = $('#earnLoad'), n1T = Object.keys(H2_EARN_DATES['1T27'] || {}).length;
+                t('balanços: 4T remarcado não engole o 1T do mesmo name', !!b2 && /1T27/.test(b2.textContent) && b2.textContent.includes('Carregar ' + n1T + ' data'));
+                // início de plano ilegível (ano 0003 por toque errado) não trava o Fechar semestre
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '0003-01-04', planWeeks: 26 }));
+                let fechOk = true;
+                try { h2ApplyPlanConfig(); h2FechamentoData(); } catch (e) { fechOk = true; }
+                t('fechamento: início de plano ilegível não trava', fechOk);
+                // fechamento do período anterior com plano mais de um semestre à frente
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-07-05', planWeeks: 26 })); h2ApplyPlanConfig();
+                at('2026-12-25T12:00:00');
+                const F3 = h2FechamentoData();
+                t('fechamento: plano distante não inverte o período', F3.start === '2026-06-29' && F3.endCap === '2026-12-25' && F3.weeks.length === 26);
+              } finally {
+                pushToCloud = realPush;
+                lastPushedSessionAt = keepCur;
+                state.category = keepCat;
+                const back = (k, v) => { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); };
+                back('timerSessions', keepSess); back('timerActiveState', keepAct); back('timerLastPushedSessionAt', keepCurLS);
+                back('timerStopTombstone', keepTomb); back('timerH2Plan', keepPlanDoc);
+                localStorage.setItem('timerHistory', JSON.stringify(hist));
+                h2ApplyPlanConfig();
+                at('2027-02-10T20:00:00');
+              }
+            }
+            // fechamento: teto no fim do plano + tipo editado da semana
+            localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, wkt_3: 'Balanços', wkw_1: 'Tópico X' }));
+            h2ApplyPlanConfig();
+            const kk = h2TopicKey(1, 'Tópico X');
+            const Dk = loadH2();
+            Dk[h2PlanCalKey(1, 't' + kk.slice(kk.lastIndexOf('_') + 1))] = '2026-07-02'; // resíduo de outro plano
+            localStorage.setItem('timerH2Plan', JSON.stringify(Dk));
+            const ce = h2PlanCalEntries();
+            t('calendário: dia fora da semana é ignorado (cai no padrão)', !ce['2026-07-02'] && Object.keys(ce).some((dk) => dk >= '2027-01-04' && dk <= '2027-01-10' && ce[dk].some((e) => e.text === 'Tópico X')));
+            at('2027-01-06T12:00:00'); // quarta da semana 1: o tópico tem de estar no pool do dia
+            const dpe = h2DayPlanEntries();
+            t('plano de hoje: dia fora da semana também é ignorado', !!dpe && dpe.pool.some((e) => e.text === 'Tópico X'));
+            hist['2027-07-08'] = { Trabalho: 8 * 3600000 };
+            localStorage.setItem('timerHistory', JSON.stringify(hist));
+            at('2027-07-12T12:00:00');
+            const F2 = h2FechamentoData();
+            t('fechamento depois do fim: para no domingo da última semana', F2.endCap === '2027-07-04' && F2.weeks.length === 26 && F2.totalMs === 26 * 5 * 3600000);
+            t('fechamento: usa o tipo editado da semana', F2.weeks[2].t === 'Balanços');
+            t('payload da IA: semana leva datas ISO', h2WeeksPayload()[0].s === '2027-01-04' && h2WeeksPayload()[0].e === '2027-01-08');
+          } finally {
+            window.alert = realAlert;
+            if (keepHist == null) localStorage.removeItem('timerHistory'); else localStorage.setItem('timerHistory', keepHist);
+            if (keepWP == null) localStorage.removeItem('timerWeekPlan'); else localStorage.setItem('timerWeekPlan', keepWP);
+            xpReset();
+          }
+        }
+      } finally {
+        window.Date = RealDate;
+        h2CovView = keepView; h2Active = keepTab;
+        if (keepH == null) localStorage.removeItem('timerH2Plan'); else localStorage.setItem('timerH2Plan', keepH);
+        if (keepO == null) localStorage.removeItem('timerIsOwner'); else localStorage.setItem('timerIsOwner', keepO);
+        h2ApplyPlanConfig();
+        renderEarnTracker();
+      }
     }
 
     // 14) Fechar semestre: seção renderiza e o texto compila

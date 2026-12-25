@@ -2675,7 +2675,8 @@ window.firebaseConfig = {
   .wke-bar { width: 100%; background: rgba(255,255,255,0.16); border-radius: 3px 3px 0 0; }
   .wke-bar.wke-cur { background: rgba(255,255,255,0.08); border: 1px dashed rgba(255,255,255,0.25); border-bottom: none; }
   .wke-mm { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid #f2f2f0; opacity: 0.85; pointer-events: none; }
-  .wke-lbl { font-size: 9.5px; color: var(--text-subtle); letter-spacing: 0.02em; }
+  .wke-lbl { font-size: 9.5px; color: var(--text-subtle); letter-spacing: 0.02em; white-space: nowrap; }
+  .wke-col.wke-ini { border-left: 1px solid rgba(255,255,255,0.18); padding-left: 4px; }
   /* Nota sell-side da semana */
   .wk-ai-note { margin-top: 8px; padding-top: 8px; border-top: 1px dashed rgba(255,255,255,0.10); font-size: 11.5px; line-height: 1.55; color: var(--text-muted); font-style: italic; max-width: 560px; }
   .wk-note-btn { border: none; background: none; color: var(--text-subtle); font-size: 11px; cursor: pointer; text-decoration: underline; padding: 2px 0; font-style: normal; }
@@ -3778,13 +3779,17 @@ function bumpTimerSeqClock(v) {
 }
 function nextTimerSeq() { bumpTimerSeqClock(timerSeqClock + 1); return timerSeqClock; }
 
+// true = o último estado do timer veio de um GESTO neste aparelho (iniciar/pausar/retomar);
+// false = foi adotado/reconciliado do sync. O restore usa pra saber quem credita a sessão.
+let timerLocalGesture = false;
 function persistTimerState() {
   // Mudança vinda do sync (adoção/reconcílio) NÃO suja: re-publicar estado alheio
   // como meu, com carimbo novo, é exatamente o eco que revertia pausas.
   if (typeof isApplyingRemote === 'undefined' || !isApplyingRemote) {
     timerDirty = true; timerDirtyGen++;
     state.timerSeq = nextTimerSeq(); // gesto local: este estado supera tudo que já vimos
-  }
+    timerLocalGesture = true;
+  } else timerLocalGesture = false;
   if (!state.running) { localStorage.removeItem('timerActiveState'); }
   else {
     localStorage.setItem('timerActiveState', JSON.stringify({
@@ -3799,6 +3804,7 @@ function persistTimerState() {
       sessionId: state.sessionId,
       owner: state.owner,
       timerSeq: state.timerSeq || 0,
+      local: timerLocalGesture,
       dirty: timerDirty, // push não confirmado sobrevive a reload (restore re-arma)
     }));
   }
@@ -4213,9 +4219,8 @@ function setContract(dk_, hours) {
   const D = loadH2();
   if (hours > 0) D['contrato_' + dk_] = hours;
   else delete D['contrato_' + dk_];
-  // poda contratos com mais de 70 dias (no gesto, não no render)
-  const lim = dateKey(new Date(Date.now() - 70 * 86400000));
-  for (const k in D) if (k.startsWith('contrato_') && k.slice(9) < lim) delete D[k];
+  // SEM poda: o bônus de contrato do XP é lido destas chaves — apagar as antigas tirava XP
+  // (e nível) de dias passados. São ~25 bytes por dia.
   saveH2(D);
 }
 function contractStreak() {
@@ -4275,8 +4280,15 @@ function xpLevelOf(xp) {
 }
 function rotinaDone(D, dk_, id) { return D['rot_' + dk_ + '_' + id] === 1; }
 function isDiaLeve(D, dk_) { return D['leve_' + dk_] === 1; }
-function dayTargetMs(d, plan) {
+function dayTargetMs(d, plan, semFeriado) {
   if (!plan) return 0;
+  // Feriado nacional = folga neutra (alvo 0): não quebra a sequência nem cobra missão de
+  // meta. Véspera B3 (24/31-dez) NÃO é folga — mesma regra do weekdaysBetween.
+  // semFeriado: devolve a grade crua (o dayXpInfo usa pra não tirar missão de feriado
+  // TRABALHADO). try: holidayFor usa um const declarado mais abaixo.
+  let hol = null;
+  try { hol = holidayFor(dateKey(d)); } catch {}
+  if (!semFeriado && hol && !hol.b3) return 0;
   const idx = (d.getDay() + 6) % 7;
   let h = 0;
   for (const cat in plan) h += Number((plan[cat] || [])[idx]) || 0;
@@ -4303,7 +4315,11 @@ function dayXpInfo(k, ctx, liveMs, liveStart) {
   const d = new Date(k + 'T00:00:00');
   const foco = Math.max(0, (ctx.history[k] ? Object.values(ctx.history[k]).reduce((a, b) => a + b, 0) : 0) + (liveMs || 0));
   const leve = isDiaLeve(ctx.D, k);
-  const alvo = dayTargetMs(d, ctx.plan) * (leve ? 0.5 : 1);
+  let alvo = dayTargetMs(d, ctx.plan) * (leve ? 0.5 : 1);
+  const folgaBase = alvo === 0; // feriado/fim de semana: "perfeito" pede só algum foco (XP monótono no foco)
+  // feriado trabalhado até pelo menos a metade da grade: as missões de meta valem como em
+  // dia útil (o XP é recalculado do histórico — tirá-las apagava XP de feriados passados)
+  if (alvo === 0) { const g = dayTargetMs(d, ctx.plan, true) * (leve ? 0.5 : 1); if (g > 0 && foco >= g / 2) alvo = g; }
   const xpFoco = Math.floor(foco / 60000 * XP_FOCO_POR_MIN);
   const combo = comboChain(ctx.sessions[k], liveStart, liveMs);
   let xpRot = 0, nRot = 0;
@@ -4321,7 +4337,7 @@ function dayXpInfo(k, ctx, liveMs, liveStart) {
   const xpMiss = missoes.reduce((a, m) => a + (m.ok ? m.xp : 0), 0);
   const c = Number(ctx.D['contrato_' + k]);
   const contratoOk = Number.isFinite(c) && c > 0 && foco >= c * 3600000;
-  const perfeito = nRot === XP_ROTINA.length && (alvo === 0 ? foco > 0 : metaOk);
+  const perfeito = nRot === XP_ROTINA.length && (folgaBase ? foco > 0 : metaOk);
   const bonus = xpMiss + combo.bonus + (contratoOk ? XP_BONUS_CONTRATO : 0) + (perfeito ? XP_BONUS_PERFEITO : 0);
   const xp = xpFoco + xpRot + bonus;
   // dia "ganho" (mantém sequência): meio expediente de XP; folga sem meta e sem nada é neutra
@@ -4360,7 +4376,7 @@ function computeXp() {
   const cur = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (!(info[hojeK] && info[hojeK].ganho)) cur.setDate(cur.getDate() - 1); // hoje em aberto não quebra
   const firstKey = [...dias].sort()[0] || hojeK;
-  for (let i = 0; i < 400; i++) {
+  for (let i = 0; i < 4000; i++) { // o laço para em firstKey; o teto é só freio de segurança
     const k = dateKey(cur);
     if (k < firstKey) break;
     const r = info[k] || dayXpInfo(k, ctx, 0, null);
@@ -4972,7 +4988,8 @@ function renderHeatmap() {
     cells += `<span class="hm-cell hm-l${lv}${fut ? ' hm-fut' : ''}" title="${k}${ms > 0 ? ' — ' + formatDuration(ms) : ''}"></span>`;
   }
   const rec = computeRecords();
-  const dm = (k) => k ? k.slice(5).split('-').reverse().join('/') : '';
+  const anoHoje = String(new Date().getFullYear());
+  const dm = (k) => k ? k.slice(5).split('-').reverse().join('/') + (k.slice(0, 4) !== anoHoje ? '/' + k.slice(2, 4) : '') : '';
   c.innerHTML = `
     <div class="hm-head"><span class="hm-title">último ano</span><span class="hm-total">${formatDuration(total)}</span></div>
     <div class="hm-grid">${cells}</div>
@@ -5000,17 +5017,24 @@ function computeWeeklyEvo() {
   const dayTotal = (k) => history[k] ? Object.values(history[k]).reduce((a, b) => a + b, 0) : 0;
   const monNow = mondayOf(new Date());
   const planMon = (H2_WEEKPLAN[0] && H2_WEEKPLAN[0].s) ? mondayOf(new Date(H2_WEEKPLAN[0].s + 'T00:00:00')) : null;
-  let mon0;
-  if (planMon && monNow >= planMon) mon0 = planMon;
-  else { mon0 = new Date(monNow); mon0.setDate(mon0.getDate() - 25 * 7); }
+  // Janela ROLANTE de 26 semanas; `n` = nº da semana no plano vigente (null fora dele).
+  const planLen = H2_WEEKPLAN.length;
+  const mon0 = new Date(monNow); mon0.setDate(mon0.getDate() - 25 * 7);
+  // semanas ANTES do primeiro registro (conta nova, convidado) aparecem na faixa mas não
+  // entram nas médias — senão 3 semanas de uso viravam "média das 25 semanas"
+  const k0 = Object.keys(history).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k) && dayTotal(k) > 0).sort()[0];
+  const mon1 = k0 ? mondayOf(new Date(k0 + 'T00:00:00')) : null;
   const semanas = [];
   for (let m = new Date(mon0); m <= monNow; m.setDate(m.getDate() + 7)) {
     let total = 0;
     for (let i = 0; i < 7; i++) { const d = new Date(m); d.setDate(d.getDate() + i); total += dayTotal(dateKey(d)); }
-    semanas.push({ mon: new Date(m), total });
+    let n = null;
+    if (planMon) { const k = Math.round((m - planMon) / (7 * 86400000)); if (k >= 0 && k < planLen) n = k + 1; }
+    semanas.push({ mon: new Date(m), total, n, pre: !!(mon1 && m < mon1) });
   }
   for (let i = 0; i < semanas.length; i++) {
-    const ini = Math.max(0, i - 3);
+    let ini = Math.max(0, i - 3);
+    while (ini < i && semanas[ini].pre) ini++;
     let s = 0;
     for (let j = ini; j <= i; j++) s += semanas[j].total;
     semanas[i].mm4 = s / (i - ini + 1);
@@ -5021,7 +5045,7 @@ function renderWeeklyEvo() {
   const c = $('#weeklyEvoCard');
   if (!c) return;
   const sem = computeWeeklyEvo();
-  if (sem.length < 2) { c.style.display = 'none'; return; }
+  if (!sem.some(s => s.total > 0)) { c.style.display = 'none'; return; }
   c.style.display = '';
   const H = 96;
   const max = Math.max(...sem.map(s => Math.max(s.total, s.mm4)), 3600000);
@@ -5029,23 +5053,27 @@ function renderWeeklyEvo() {
   const dm = (d) => String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
   const cols = sem.map((s, i) => {
     const atual = i === sem.length - 1;
-    return `<div class="wke-col" title="s${i + 1} · semana de ${dm(s.mon)} — ${formatDuration(s.total)} · média 4 sem ${formatDuration(s.mm4)}${atual ? ' · em curso' : ''}">
+    const ini = s.n === 1 && i > 0; // 1ª semana do plano vigente: divisor
+    return `<div class="wke-col${ini ? ' wke-ini' : ''}" title="${s.n ? 'plano · sem ' + s.n + ' · ' : ''}semana de ${dm(s.mon)} — ${formatDuration(s.total)} · média 4 sem ${formatDuration(s.mm4)}${atual ? ' · em curso' : ''}">
       <div class="wke-barwrap">
         <div class="wke-bar${atual ? ' wke-cur' : ''}" style="height:${px(s.total)}px"></div>
         <div class="wke-mm" style="bottom:${px(s.mm4)}px"></div>
       </div>
-      <span class="wke-lbl">s${i + 1}</span>
+      <span class="wke-lbl"${!s.n && i % 4 === 0 ? ' style="align-self:flex-start"' : ''}>${s.n ? 's' + s.n : (i % 4 === 0 ? dm(s.mon) : '·')}</span>
     </div>`;
   }).join('');
   const ult = sem[sem.length - 1];
-  const fechadas = sem.slice(0, -1);
+  const fechadas = sem.slice(0, -1).filter((x) => !x.pre);
   const mediaSem = fechadas.length ? fechadas.reduce((a, s) => a + s.total, 0) / fechadas.length : 0;
   const mmAnt = sem.length >= 5 ? sem[sem.length - 2].mm4 : null;
   const tend = mmAnt != null ? (ult.mm4 >= mmAnt ? '▲' : '▼') : '';
   c.innerHTML = `
     <div class="hm-head"><span class="hm-title">semana a semana</span><span class="hm-total">média 4 sem ${formatDuration(ult.mm4)} ${tend}</span></div>
     <div class="wke-row">${cols}</div>
-    <div class="hm-rec">média do semestre ${formatDuration(mediaSem)}/sem (${fechadas.length} fechadas) · <span style="color:#f2f2f0">— traço</span> = média móvel de 4 semanas · barra clara = semana em curso</div>`;
+    <div class="hm-rec">média das ${fechadas.length} semanas fechadas ${formatDuration(mediaSem)}/sem · s1… = semanas do plano · <span style="color:#f2f2f0">— traço</span> = média móvel de 4 semanas · barra clara = semana em curso</div>`;
+  // a semana em curso é a última coluna: no celular a faixa rola, então começa no fim
+  const row = c.querySelector('.wke-row');
+  if (row) row.scrollLeft = row.scrollWidth;
 }
 
 function renderHistory() {
@@ -5272,6 +5300,29 @@ async function authHeaders(base, forceRefresh) {
 }
 
 let lastPushedSessionAt = parseInt(localStorage.getItem('timerLastPushedSessionAt') || '0') || 0;
+// Cursor salvo no FUTURO (sessão manual antiga com o ano errado): tudo o que foi gravado
+// desde então ficou fora de todo push. Zera → um reenvio completo único (o servidor dedupa).
+if (lastPushedSessionAt > Date.now()) lastPushedSessionAt = 0;
+// Reenvio completo ÚNICO por aparelho (v172): até aqui, sessão manual retroativa e qualquer
+// gravação com `at` atrás do cursor nunca subiam — podem existir só neste aparelho. O flag
+// só é gravado depois do 1º push bem-sucedido; o servidor dedupa (uid+started_at+categoria).
+let cursorBackfillPend = false;
+try { cursorBackfillPend = !localStorage.getItem('timerCursorBackfill172'); } catch {}
+if (cursorBackfillPend) lastPushedSessionAt = 0;
+// Sessão gravada com `at` ATRÁS do cursor (manual retroativa, pausada fechada na virada do
+// dia, conclusão com at determinístico) ficaria fora do delta pra sempre: recua o cursor.
+// A geração protege o recuo de um push em voo montado ANTES dele (mesma ideia do timerDirtyGen).
+let sessionCursorGen = 0;
+function rewindSessionCursor(at) {
+  at = Number(at);
+  if (!(at > 0)) return;
+  // sobe a geração SEMPRE: um push em voo (montado antes desta gravação) com beforeMax à
+  // frente do `at` não pode confirmar e avançar o cursor por cima dela
+  sessionCursorGen++;
+  if (at > lastPushedSessionAt) return;
+  lastPushedSessionAt = at - 1;
+  try { localStorage.setItem('timerLastPushedSessionAt', String(lastPushedSessionAt)); } catch {}
+}
 
 // Só as sessões novas desde o último push bem-sucedido (INSERT OR IGNORE dedupa no servidor).
 // Antes reenviava o histórico INTEIRO a cada tecla → milhares de statements D1 no-op.
@@ -5284,8 +5335,11 @@ function sessionsDelta() {
   return out;
 }
 function maxSessionAt() {
-  const all = loadSessions(); let m = lastPushedSessionAt;
-  for (const date in all) for (const s of (all[date] || [])) m = Math.max(m, Number(s.at) || 0);
+  // sessão com `at` no futuro NÃO empurra o cursor (senão o relógio virava marca-d'água e
+  // uma sessão concluída com at determinístico anterior ao último push nunca subia); ela
+  // segue embarcando em todo push até a data chegar — o servidor dedupa
+  const all = loadSessions(); let m = lastPushedSessionAt; const now = Date.now();
+  for (const date in all) for (const s of (all[date] || [])) { const a = Number(s.at) || 0; if (a <= now) m = Math.max(m, a); }
   return m;
 }
 
@@ -5380,6 +5434,7 @@ async function pushToCloud() {
   if (!window.API_BASE || !syncCode || isApplyingRemote) return;
   try {
     const beforeMax = maxSessionAt();
+    const cursorGenAtBuild = sessionCursorGen;
     const payload = buildPushPayload();
     const timerGenAtBuild = timerDirtyGen;
     const bodyStr = JSON.stringify(payload);
@@ -5393,8 +5448,13 @@ async function pushToCloud() {
     }
     if (!res.ok) throw new Error('sync failed ' + res.status);
     // Push bem-sucedido: tudo até beforeMax está no servidor → não reenvia mais
-    lastPushedSessionAt = beforeMax;
-    try { localStorage.setItem('timerLastPushedSessionAt', String(beforeMax)); } catch {}
+    // nunca avança além de AGORA: uma sessão com `at` no futuro deixava o cursor lá na
+    // frente e toda sessão real seguinte ficava fora do delta (o servidor dedupa o reenvio)
+    const novoCursor = Math.min(beforeMax, Date.now());
+    // cursor recuado com este push em voo: a sessão retroativa não embarcou — mantém o recuo
+    lastPushedSessionAt = sessionCursorGen === cursorGenAtBuild ? novoCursor : Math.min(lastPushedSessionAt, novoCursor);
+    try { localStorage.setItem('timerLastPushedSessionAt', String(lastPushedSessionAt)); } catch {}
+    if (cursorBackfillPend) { cursorBackfillPend = false; try { localStorage.setItem('timerCursorBackfill172', '1'); } catch {} }
     const merged = await res.json();
     // Só limpa o tombstone se o TOMBSTONE embarcou neste push — payload "rodando"
     // montado antes de um stop em voo também passava no teste antigo (!== undefined)
@@ -5516,6 +5576,9 @@ function applyServerSnapshot(snap) {
       if (S.weekPlan && typeof S.weekPlan === 'object' && takeServer('weekPlan')) { localStorage.setItem('timerWeekPlan', JSON.stringify(S.weekPlan)); adopt('weekPlan'); }
       if (S.h2Plan && typeof S.h2Plan === 'object' && takeServer('h2Plan')) {
         localStorage.setItem('timerH2Plan', JSON.stringify(S.h2Plan)); adopt('h2Plan');
+        // ANTES do render: o semestre da aba é derivado do início do plano (h2Sem) — com o
+        // H2_WEEKPLAN velho a tela ficava no semestre antigo e gravava nas chaves erradas
+        if (typeof h2ApplyPlanConfig === 'function') h2ApplyPlanConfig();
         if (typeof renderH2 === 'function' && $('#semestre-panel') && $('#semestre-panel').classList.contains('active') && !isEditingField()) renderH2();
       }
       if (S.target !== undefined && takeServer('target')) {
@@ -5779,6 +5842,7 @@ $('#disconnectBtn').addEventListener('click', async () => {
 const _origSaveSession = saveSession;
 saveSession = function(...args) { // repassa TODOS os args (o 4º, `at`, credita o dia certo)
   _origSaveSession(...args);
+  rewindSessionCursor(args[3]); // `at` explícito no passado: garante que entra no próximo push
   markLocalUpdate();
   // Sessões são dado crítico: push imediato em vez de debounced
   if (syncCode && window.API_BASE && !isApplyingRemote) pushToCloud();
@@ -5841,7 +5905,9 @@ function restoreTimerState() {
   // "fim previsto" também matava sessões PAUSADAS (pausar é interromper por tempo indefinido)
   // e jogava fora o foco já acumulado. Agora: pausada sobrevive; expirada-enquanto-fora é
   // gravada pelo ramo de remainingMs<=0 abaixo (com o segmento no fim real, ver closeSegment).
-  if (Date.now() - saved.startedAt > 7 * 24 * 60 * 60 * 1000) {
+  // (dez/26) O corte de 7 dias saiu: reabrir depois do recesso descartava o foco já
+  // acumulado de uma sessão pausada. Os ramos abaixo creditam no dia em que ela rodou.
+  if (!(saved.durationMs > 0) || !(saved.startedAt > 0)) { // estado corrompido
     localStorage.removeItem('timerActiveState');
     return;
   }
@@ -5868,16 +5934,25 @@ function restoreTimerState() {
 
   // Se o tempo acabou enquanto a página estava fechada, finaliza silenciosamente
   // (o crédito cai no dia em que a sessão rodou — `at` determinístico em saveSession)
+  // Sessão ALHEIA = iniciada em outro device E só espelhada aqui (o último estado veio do
+  // sync, não de um gesto meu). Essa não é creditada no boot: quem a conduz/parou grava —
+  // creditar aqui, antes do 1º pull, dobrava o tempo e publicava um "parei" que matava a
+  // sessão pausada no dono. Já o espelho que RETOMOU/pausou por gesto foi o último condutor
+  // (o dono pode estar parado num estado velho): esse credita, como sempre foi.
+  timerLocalGesture = !!saved.local;
+  const alheia = !!saved.owner && saved.owner !== DEVICE_ID && !saved.local;
   if (state.remainingMs <= 0) {
     state.remainingMs = 0;
-    finishSession(true, { suppressAlert: true });
+    finishSession(true, { suppressAlert: true, noSave: alheia });
     return;
   }
 
   // Sessão PAUSADA de outro dia: não ressuscita — fecha creditando o tempo no dia em
   // que rodou (at = início) e o timer abre zerado. Pausada só sobrevive no MESMO dia.
   if (saved.paused && dateKey(new Date(saved.startedAt)) !== dateKey(new Date())) {
-    finishSession(false, { suppressAlert: true, at: saved.startedAt });
+    // at = sessionId: mesma chave que o checkDayRollover de OUTRO device usa ao fechar esta
+    // sessão na virada do dia → as duas gravações deduplicam (startedAt muda a cada retomada)
+    finishSession(false, { suppressAlert: true, at: saved.sessionId || saved.startedAt, noSave: alheia });
     return;
   }
 
@@ -6638,18 +6713,21 @@ function h2PlanCalEntries() {
   const items = h2WkItemsArr(D);
   const out = {};
   const push = (dk, e) => { (out[dk] = out[dk] || []).push(e); };
+  // dia escolhido só vale DENTRO da semana (seg–dom): resíduo de um plano antigo com a
+  // mesma numeração não prende o chip numa data de outro semestre
+  const inWk = (dk, x) => (dk && dk >= x.s && dk <= h2AddDays(x.s, 6)) ? dk : null;
   for (const x of H2_WEEKPLAN) {
     const def = h2WeekDefaultDay(x);
     const raw = D['wkw_' + x.n] != null ? D['wkw_' + x.n] : x.w;
     for (const t of h2WkTopics(raw)) {
       const kk = h2TopicKey(x.n, t);
       const slug = 't' + kk.slice(kk.lastIndexOf('_') + 1);
-      push(D[h2PlanCalKey(x.n, slug)] || def, { slug, n: x.n, text: t, done: !!D[kk] });
+      push(inWk(D[h2PlanCalKey(x.n, slug)], x) || def, { slug, n: x.n, text: t, done: !!D[kk] });
     }
     for (const it of items) {
       if (!(it.text || '').trim() || !h2ItemAppliesTo(it, x.n, firsts)) continue;
       const slug = 'i' + it.id;
-      push(D[h2PlanCalKey(x.n, slug)] || def, { slug, n: x.n, text: it.text, done: !!D['wkit_' + it.id + '_' + x.n] });
+      push(inWk(D[h2PlanCalKey(x.n, slug)], x) || def, { slug, n: x.n, text: it.text, done: !!D['wkit_' + it.id + '_' + x.n] });
     }
   }
   return out;
@@ -7104,6 +7182,7 @@ function addManualSession(category, durationMs, subcategory, dateStr, atMs) {
   if (subcategory) rec.subcategory = subcategory;
   sessions[dateStr].push(rec);
   localStorage.setItem('timerSessions', JSON.stringify(sessions));
+  rewindSessionCursor(at); // lançamento retroativo: sem isto nunca saía deste aparelho
   markLocalUpdate();
   if (syncCode && window.API_BASE && !isApplyingRemote) pushToCloud();
 }
@@ -7131,6 +7210,7 @@ $('#manualSessionBtn').addEventListener('click', () => {
   $('#manualMinutesInput').value = '50';
   const now = new Date();
   $('#manualDateInput').value = dateKey(now);
+  $('#manualDateInput').max = dateKey(now);
   $('#manualTimeInput').value = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
   manualModal.classList.add('active');
 });
@@ -7147,7 +7227,12 @@ $('#saveManualBtn').addEventListener('click', () => {
     alert('Preencha categoria, duração e data.');
     return;
   }
-  const atMs = new Date(dateStr + 'T' + timeStr).getTime();
+  if (dateStr > dateKey(new Date())) {
+    alert('Data no futuro — confira o ano. Sessão manual só até hoje.');
+    return;
+  }
+  // hora ainda por vir no dia de hoje → agora (um `at` futuro travava o envio das sessões)
+  const atMs = Math.min(new Date(dateStr + 'T' + timeStr).getTime(), Date.now());
   addManualSession(category, mins * 60000, sub, dateStr, atMs);
   manualModal.classList.remove('active');
   renderToday();
@@ -7315,6 +7400,27 @@ function h2ParseDateInText(txt, year) {
   if (m) return year + '-' + H2_MONTH_NUM[m[2]] + '-' + String(+m[1]).padStart(2, '0');
   return null;
 }
+// Data achada num texto de semana vem sem ano: fica o ano que a põe entre 60 dias ANTES e
+// ~10 meses DEPOIS do início da semana (prazo olha pra frente) — ou até o fim do plano,
+// quando ele é mais longo que isso. Ex.: "entregar 10/01" numa semana de dez/2027 →
+// 2028-01-10. O ano ANTERIOR só vale se a data ainda cai dentro do plano: "até 31/12" na
+// 1ª semana de janeiro é o fim deste ano, não um prazo vencido antes de o plano começar.
+function h2NearYear(dk, ref) {
+  if (!dk) return dk;
+  const t0 = new Date(ref + 'T00:00:00').getTime();
+  const temPlano = typeof H2_WEEKPLAN !== 'undefined' && H2_WEEKPLAN.length;
+  const p0 = temPlano ? H2_WEEKPLAN[0].s : ref;
+  const pN = temPlano ? new Date(h2AddDays(H2_WEEKPLAN[H2_WEEKPLAN.length - 1].s, 6) + 'T00:00:00').getTime() : t0;
+  const fwd = Math.max(305, (pN - t0) / 86400000);
+  const y = +dk.slice(0, 4);
+  for (const yy of [y, y + 1, y - 1]) {
+    const k = yy + dk.slice(4);
+    if (yy < y && k < p0) continue;
+    const o = (new Date(k + 'T00:00:00').getTime() - t0) / 86400000;
+    if (o >= -60 && o <= fwd) return k;
+  }
+  return dk;
+}
 function h2AddDays(key, days) { const d = new Date(key + 'T00:00:00'); d.setDate(d.getDate() + days); return dateKey(d); }
 // Coleta prazos NÃO concluídos em [hoje-7, hoje+14], ordenados por data
 function h2Deadlines() {
@@ -7327,12 +7433,12 @@ function h2Deadlines() {
     const year = x.s.slice(0, 4);
     const raw = D['wkw_' + x.n] != null ? D['wkw_' + x.n] : x.w;
     for (const t of h2WkTopics(raw)) {
-      const dk = h2ParseDateInText(t, year);
+      const dk = h2NearYear(h2ParseDateInText(t, year), x.s);
       if (dk && dk >= from && dk <= to) out.push({ dk, text: t, done: !!D[h2TopicKey(x.n, t)], src: 'plano · sem ' + x.n, key: h2TopicKey(x.n, t) });
     }
     for (const it of h2WkItemsArr(D)) {
       if (!(it.text || '').trim() || !h2ItemAppliesTo(it, x.n, firsts)) continue;
-      const dk = h2ParseDateInText(it.text, year);
+      const dk = h2NearYear(h2ParseDateInText(it.text, year), x.s);
       if (dk && dk >= from && dk <= to) out.push({ dk, text: it.text, done: !!D['wkit_' + it.id + '_' + x.n], src: 'plano · sem ' + x.n, key: 'wkit_' + it.id + '_' + x.n });
     }
   }
@@ -7506,9 +7612,28 @@ function renderEarnTracker() {
     </div>`;
   }).join('');
   const doneN = list.filter(r => r.modelo).length;
+  // Datas da temporada já cadastradas na Cobertura que ainda não estão aqui (dono; só por gesto)
+  const season = h2SeasonNow();
+  // "já está aqui" = mesmo name com data a até 45 dias da tabela (release remarcado à mão não
+  // vira 2ª linha); name já carregado uma vez (earnld_<temporada>) não é oferecido de novo —
+  // senão apagar uma linha de propósito fazia o botão voltar pra sempre
+  // ...e só se a data DESTA temporada for a mais próxima da linha: release do 4T remarcado
+  // pra fim de março fica a ~45 dias do 1T do mesmo name e não pode "engolir" a linha do 1T
+  const earnDist = (r, dk) => Math.abs(new Date(r.dt + 'T00:00:00') - new Date(dk + 'T00:00:00'));
+  const earnOutra = (r, x) => Object.keys(H2_EARN_DATES).some(q => {
+    if (q === season) return false;
+    const d0 = (H2_EARN_DATES[q] || {})[x.tk];
+    const dk = d0 ? h2EarnDateKey(q, d0) : null;
+    return !!dk && earnDist(r, dk) < earnDist(r, x.dt);
+  });
+  const earnTem = (arr, x) => arr.some(r => r.tk === x.tk && r.dt && earnDist(r, x.dt) <= 45 * 86400000 && !earnOutra(r, x));
+  const earnJa = Array.isArray(loadH2()['earnld_' + season]) ? loadH2()['earnld_' + season] : [];
+  const pend = h2IsOwner() ? Object.entries(H2_EARN_DATES[season] || {})
+    .map(([tk, d]) => ({ tk, dt: h2EarnDateKey(season, d) }))
+    .filter(x => x.dt && !earnJa.includes(x.tk) && !earnTem(list, x)) : [];
   c.innerHTML = `
     <div class="dp-head">
-      <div class="dp-title">Balanços · 2T26</div>
+      <div class="dp-title">Balanços · ${season}</div>
       ${list.length ? `<div class="dp-progress${doneN === list.length ? ' all' : ''}">${doneN}/${list.length} modelos</div>` : ''}
     </div>
     ${rows || '<div class="dp-empty">Adicione os releases (name + data) — o relógio de 48h corre das 18h do dia do release.</div>'}
@@ -7516,7 +7641,8 @@ function renderEarnTracker() {
       <input type="text" id="earnTk" class="new-cat-input" placeholder="Name (ex.: EQTL3)" maxlength="12" style="flex:0 0 110px">
       <input type="date" id="earnDt" class="new-cat-input" style="flex:1">
       <button class="sono-add-btn" id="earnAdd">+ Release</button>
-    </div>`;
+    </div>
+    ${pend.length ? `<button class="sono-add-btn" id="earnLoad" style="margin-top:8px">Carregar ${pend.length} data${pend.length > 1 ? 's' : ''} do ${season} (cobertura)</button>` : ''}`;
   const saveList = (arr) => { const D = loadH2(); D.earnTracker = arr; saveH2(D); renderEarnTracker(); };
   c.querySelector('#earnAdd').addEventListener('click', () => {
     const tk = c.querySelector('#earnTk').value.trim().toUpperCase().slice(0, 12);
@@ -7525,6 +7651,18 @@ function renderEarnTracker() {
     const arr = (Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).slice();
     arr.push({ id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), tk, dt, preview: false, call: false, modelo: false });
     saveList(arr);
+  });
+  const loadBtn = c.querySelector('#earnLoad');
+  if (loadBtn) loadBtn.addEventListener('click', () => {
+    const D = loadH2();
+    const arr = (Array.isArray(D.earnTracker) ? D.earnTracker : []).slice();
+    pend.forEach((x, i) => {
+      if (earnTem(arr, x)) return; // outro device já carregou, ou a data foi remarcada à mão
+      arr.push({ id: 'e' + Date.now().toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 5), tk: x.tk, dt: x.dt, preview: false, call: false, modelo: false });
+    });
+    D.earnTracker = arr;
+    D['earnld_' + season] = Array.from(new Set([...(Array.isArray(D['earnld_' + season]) ? D['earnld_' + season] : []), ...Object.keys(H2_EARN_DATES[season] || {})]));
+    saveH2(D); renderEarnTracker();
   });
   c.querySelectorAll('[data-earnchk]').forEach(el => el.addEventListener('change', () => {
     const arr = (Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).slice();
@@ -7538,7 +7676,7 @@ function renderEarnTracker() {
   }));
 }
 
-// Plano semana-a-semana do H2/2026 dentro da aba Plano (reusa o renderizador do Semestre)
+// Plano semana-a-semana dentro da aba Plano (reusa o renderizador do Semestre)
 function renderWeekPlan() {
   const c = $('#weekPlanBlock');
   if (!c) return;
@@ -7583,6 +7721,7 @@ function h2WeeksPayload() {
   const D0 = loadH2();
   return H2_WEEKPLAN.map(x => ({
     n: x.n,
+    s: x.s, e: x.e,
     d: D0['wkd_' + x.n] != null ? D0['wkd_' + x.n] : x.d,
     w: D0['wkw_' + x.n] != null ? D0['wkw_' + x.n] : x.w,
     t: D0['wkt_' + x.n] || x.t,
@@ -7804,6 +7943,9 @@ function looseTaskText(t) {
 
 // ===== Índice de execução (0–100): horas entregues vs alvo + itens do dia =====
 function execHoursScore(key) {
+  let hol = null;
+  try { hol = holidayFor(key); } catch {}
+  if (hol && !hol.b3) return null; // feriado nacional: sem alvo de horas
   const plan = loadWeekPlan();
   const idx = planWeekdayIndex(new Date(key + 'T00:00:00'));
   const day = loadHistory()[key] || {};
@@ -7856,7 +7998,10 @@ function h2DayPlanEntries() {
   const todayK = dateKey(new Date());
   const out = { today: [], pool: [], n: x.n, def, todayK, inWindow: todayK >= x.s && todayK <= x.e };
   const add = (slug, text, done) => {
-    const exp = D[h2PlanCalKey(x.n, slug)];
+    // dia escolhido só vale dentro da própria semana (mesma regra do h2PlanCalEntries) —
+    // senão o item sumia do "hoje" E do pool enquanto o calendário o mostrava
+    const exp0 = D[h2PlanCalKey(x.n, slug)];
+    const exp = (exp0 && exp0 >= x.s && exp0 <= h2AddDays(x.s, 6)) ? exp0 : null;
     const resolved = exp || def;
     if (resolved === todayK) out.today.push({ slug, text, done });
     else if (!exp && def !== todayK) out.pool.push({ slug, text, done });
@@ -7989,7 +8134,7 @@ function renderTasks() {
     <div class="h2-note" id="taskAddMsg" style="display:none;margin-top:6px"></div>
     <div class="tasks-sec tasks-sec-gap">
       <div class="tasks-sec-title">${secTitle}${wkItems.length ? ` <span class="tasks-count">${doneWk}/${wkItems.length}</span>` : ''}${secHint ? `<span class="bk-hint">${secHint}</span>` : ''}</div>
-      <div class="dp-list">${wkItems.length ? wkRows : `<div class="dp-empty">${curWk ? 'Nada agendado pra esta semana ainda — adicione acima.' : 'Fora da janela do plano H2/2026 — adicione com o nº da semana.'}</div>`}</div>
+      <div class="dp-list">${wkItems.length ? wkRows : `<div class="dp-empty">${curWk ? 'Nada agendado pra esta semana ainda — adicione acima.' : 'Fora da janela do plano — adicione com o nº da semana.'}</div>`}</div>
     </div>${looseHtml}`;
 
   // Entrada única: com nº entra direto na semana; sem nº o Claude sugere (POST /api/suggest-week)
@@ -8217,7 +8362,7 @@ function renderWeekReview() {
   card.querySelector('#wrNext').addEventListener('click', () => { if (weekReviewOffset < 0) { weekReviewOffset++; renderWeekReview(); } });
 }
 
-// ===== Plano semestral H2 2026 — NATIVO (reconstrução do dashboard, tema escuro, sync) =====
+// ===== Plano semestral — NATIVO (reconstrução do dashboard, tema escuro, sync) =====
 // -- Seeds fixos (definições; só o que o usuário edita persiste em timerH2Plan) --
 const H2_SECTIONS = [
   { id: 'okrs', n: '01', label: 'OKRs' },
@@ -8231,40 +8376,162 @@ const H2_SECTIONS = [
   { id: 'plano', n: '07', label: 'Plano semanal' },
   { id: 'fechamento', n: '08', label: 'Fechar semestre' },
 ];
-const H2_EARNINGS = [
-  { per: 'Earnings 2T26', tri: '2º tri de 2026', what: 'Bloco pesado: 21 names reportam. Update ágil de modelos (Tier 1 em ≤48h), guidance vs. consenso. NÃO iniciar relatórios de iniciação aqui.', ini: '29/jul/2026', fim: '14/ago/2026' },
-  { per: 'Earnings 3T26', tri: '3º tri de 2026', what: 'Janela análoga (~final out–meados nov). Confirme datas na Bloomberg quando publicadas.', ini: '~fim out/2026', fim: '~meados nov/2026' },
-];
-const H2_DEEPWORK = [
-  { w: 'Jul (pré-earnings)', f: 'Preparar os earnings previews do 2T26 (KR4.1); iniciação ORVR3 (KR2.1).' },
-  { w: 'Set–out (entre temporadas)', f: 'Construir CMIG4 do zero (KR2.1); revisar a assimetria de cada case Tier 1 (KR3.1).' },
-  { w: 'Nov–dez (pós-earnings)', f: 'LIGT3 e PASS3 do zero (KR2.1); fechar o semestre; retrospectiva e handoff para H1/2027.' },
-];
-const H2_CADENCE = [
-  { fr: 'Semanal (sex)', du: '20 min', w: 'Lead measures: fiz minhas alavancas controláveis esta semana? O que bloqueia?' },
-  { fr: 'Mensal', du: '60–90 min', w: 'KRs no ritmo? Alguma premissa quebrou? Atualizar scorecard + kill/pause/continue.' },
-  { fr: 'Trimestral (fora da earnings season)', du: 'meio dia', w: 'Reset: revisar o Atual de cada KR, retrospectiva e reescrever OKRs do 2º ciclo.' },
-  { fr: 'Semestral (fim de dez)', du: 'meio dia', w: 'O que mudou estruturalmente? Que capacidades construí? Handoff para H1/2027.' },
-];
-const H2_REG_EVENTS = [
-  { ev: 'Leilão de Transmissão nº 1/2026', data: '03/jul (2ª sessão); assinatura ~09/set', tri: '3T26', names: 'ISAE4, TAEE11, ALUP11', acao: 'Ler RAP, capex, competição e retorno; atualizar pipeline de transmissão.' },
-  { ev: 'Cadastro — Leilão de Baterias', data: 'até 31/jul/2026', tri: '3T26', names: 'ENEV3, geradoras, integradas', acao: 'Mapear opcionalidade de armazenamento; efeito em preço/capacidade.' },
-  { ev: 'Consulta pública Fator X (ANEEL)', data: 'aberta 30/jun; nova fórmula 2027+', tri: '3T26', names: 'EQTL3, ENGI11', acao: 'Rever tese de Pd/Fator X e metodologia TOTEX; não extrapolar só histórico.' },
-  { ev: 'Declaração de Necessidade — LEE', data: '11–21/ago/2026', tri: '3T26', names: 'Distribuidoras + geradoras', acao: 'COLIDE com pico de balanços. Bridge de demanda contratada; antecipar o CME.' },
-  { ev: 'Ratificação — LEE', data: '19–30/out/2026', tri: '4T26', names: 'Geradoras/distribuidoras', acao: 'Confirmar volumes; ajustar curva de preço da tese.' },
-  { ev: 'Leilão de Transmissão 4/2026', data: '30/out/2026 (edital no TCU em set)', tri: '4T26', names: 'Transmissão/integradas', acao: 'Checar disciplina de retorno; impacto setorial.' },
-  { ev: 'Leilão de Energia Existente (A-1/A-2/A-3)', data: '13/nov/2026', tri: '4T26', names: 'AURE3, ENEV3, EGIE3, AXIA3', acao: 'Ponto alto do KR6.1 (preço de LP / CME). Curvas de preço viram tese, não só estudo.' },
-  { ev: 'Leilões de Armazenamento em Baterias', data: '02 e 04/dez/2026', tri: '4T26', names: 'ENEV3, geradoras, integradas', acao: 'Opcionalidade de baterias; efeitos em preço/capacidade.' },
-];
+// Temporadas de balanço, janelas de deep work e cadência: DERIVADOS do semestre vigente
+// (h2Sem) — nada aqui carrega ano. Janela típica = fallback enquanto a temporada não tem
+// data cadastrada em H2_EARN_DATES.
+const H2_SEASON_TYP = { 4: ['~meados de fev', '~fim de mar'], 1: ['~fim de abr', '~meados de mai'], 2: ['~fim de jul', '~meados de ago'], 3: ['~fim de out', '~meados de nov'] };
+function h2EarningsWindows() {
+  const S = h2Sem();
+  return S.quarters.map(q => {
+    const tri = +q[0], yr = 2000 + (+q.slice(2));
+    // datas cadastradas (DD/MM) ordenadas por mês-dia; a divulgação cai no ano do semestre
+    const ds = Object.values(H2_EARN_DATES[q] || {}).map(d => { const m = /^(\d{2})\/(\d{2})$/.exec(d); return m ? m[2] + m[1] : null; }).filter(Boolean).sort();
+    const fmt = md => md.slice(2) + '/' + H2_MES_ABBR[+md.slice(0, 2) - 1].toLowerCase() + '/' + S.year;
+    const typ = H2_SEASON_TYP[tri] || ['', ''];
+    return {
+      per: 'Earnings ' + q, tri: tri + 'º tri de ' + yr, n: ds.length,
+      what: 'Pico de capacidade comprometida: update ágil de modelos (Tier 1 em ≤48h), guidance vs. consenso. NÃO iniciar relatórios de iniciação aqui.',
+      ini: ds.length ? fmt(ds[0]) : typ[0] + '/' + S.year,
+      fim: ds.length ? fmt(ds[ds.length - 1]) : typ[1] + '/' + S.year,
+    };
+  });
+}
+function h2DeepWork() {
+  const S = h2Sem(), [qa, qb] = S.quarters;
+  const fim = `Fechar as pendências do ${qb}; fechar o semestre; retrospectiva e handoff para ${S.next}.`;
+  const meio = 'Trabalho de bloco longo (modelo do zero, iniciação); revisar a assimetria de cada case Tier 1.';
+  const pre = `Preparar os earnings previews do ${qa} e adiantar o trabalho de bloco longo antes do pico.`;
+  return S.half === 1
+    ? [{ w: 'Jan–meados fev (pré-earnings)', f: pre }, { w: 'Abr (entre temporadas)', f: meio }, { w: 'Fim mai–jun (pós-earnings)', f: fim }]
+    : [{ w: 'Jul (pré-earnings)', f: pre }, { w: 'Set–out (entre temporadas)', f: meio }, { w: 'Nov–dez (pós-earnings)', f: fim }];
+}
+function h2Cadence() {
+  const S = h2Sem();
+  return [
+    { fr: 'Semanal (sex)', du: '20 min', w: 'Lead measures: fiz minhas alavancas controláveis esta semana? O que bloqueia?' },
+    { fr: 'Mensal', du: '60–90 min', w: 'KRs no ritmo? Alguma premissa quebrou? Atualizar scorecard + kill/pause/continue.' },
+    { fr: 'Trimestral (fora da earnings season)', du: 'meio dia', w: 'Reset: revisar o Atual de cada KR, retrospectiva e reescrever OKRs do 2º ciclo.' },
+    { fr: 'Semestral (fim de ' + (S.half === 1 ? 'jun' : 'dez') + ')', du: 'meio dia', w: 'O que mudou estruturalmente? Que capacidades construí? Handoff para ' + S.next + '.' },
+  ];
+}
+// Datas de divulgação por temporada e ticker (DD/MM), lidas do calendário de eventos
+// corporativos de cada companhia. Temporada/ticker sem data simplesmente não aparece.
+// Ao virar o semestre: acrescentar a temporada nova aqui (as antigas podem ficar).
+const H2_EARN_DATES = {
+  // Arquivamento da DFP/ITR segundo o Calendário de Eventos Corporativos 2027 de cada
+  // companhia (CVM/RI), lidas em 25/dez/2026 e reconferidas por uma 2ª leitura independente.
+  // A teleconferência costuma ser no dia útil seguinte. AMBP3 fica de fora: em recuperação
+  // judicial, com DFP 2025 e ITRs de 2026 ainda não entregues — a data dela não é confiável.
+  '4T26': {
+    SAPR11: '25/02', SBSP3: '11/03', CSMG3: '18/03', AURE3: '02/03', EGIE3: '18/02',
+    ENEV3: '10/03', ISAE4: '25/02', TAEE11: '16/03', ALUP11: '04/03', EQTL3: '24/03',
+    ENGI11: '04/03', CPFE3: '18/03', CMIG4: '18/03', CPLE3: '25/02', AXIA3: '25/02',
+    LIGT3: '17/03', PASS3: '03/03', MOTV3: '24/02', ECOR3: '17/03', ORVR3: '24/03',
+  },
+  '1T27': {
+    SAPR11: '13/05', SBSP3: '10/05', CSMG3: '06/05', AURE3: '04/05', EGIE3: '05/05',
+    ENEV3: '05/05', ISAE4: '04/05', TAEE11: '12/05', ALUP11: '06/05', EQTL3: '12/05',
+    ENGI11: '10/05', CPFE3: '13/05', CMIG4: '13/05', CPLE3: '12/05', AXIA3: '05/05',
+    LIGT3: '12/05', PASS3: '12/05', MOTV3: '11/05', ECOR3: '05/05', ORVR3: '10/05',
+  },
+};
+// Calendário regulatório POR SEMESTRE (chave = h2Sem().id; '27h1' = H1/2027). Semestre
+// sem lista mostra o estado vazio — evento vencido de outro semestre nunca mais aparece.
+// data: texto livre; o 1º "DD/mmm" vira a data do evento no Calendário (ano explícito no
+// texto ou, na falta, o do semestre). src = onde a data foi lida.
+const H2_REG_BY_SEM = {
+/*REG_INI*/
+  // Levantado em 25/dez/2026 nas fontes de cada linha (`src`). Datas-base de reajuste vêm do
+  // Informativo Tarifário do MME: o calendário de processos tarifários 2027 da ANEEL ainda
+  // não tinha saído — por isso o texto da data diz "data-base"/"previsto"/"a confirmar".
+  '27h1': [
+    { ev: 'Reajuste Sabesp (ARSESP)', data: '01/jan/2027', tri: '1T27', names: 'SBSP3, EQTL3',
+      acao: 'Reajuste médio de 6,2% em vigor. Conferir contra a tarifa do modelo.',
+      src: 'https://agenciainfra.com/blog/sabesp-tera-reajuste-medio-de-62-nas-tarifas-a-partir-de-janeiro/' },
+    { ev: 'Posse do governador de Minas Gerais', data: '06/jan/2027', tri: '1T27', names: 'CMIG4, CSMG3',
+      acao: 'Cleitinho Azevedo assume dizendo que não privatiza a Cemig; acompanhar o discurso sobre os contratos da Copasa.',
+      src: 'https://www.em.com.br/politica/2026/12/7558064-cleitinho-quer-renegociar-divida-de-minas-dentro-do-propag.html' },
+    { ev: 'Reajuste Copasa (ARSAE-MG)', data: '22/jan/2027', tri: '1T27', names: 'CSMG3, EQTL3',
+      acao: 'Efeito tarifário médio de 7,74% (índice de reajuste de 3,96%). A tabela sem PIS/Cofins fica para 1º de março, podendo antecipar. Atualizar a tarifa no modelo.',
+      src: 'https://diariodocomercio.com.br/economia/reajuste-tarifario-copasa-2027/' },
+    { ev: 'Revisão tarifária da Light (CP 52/2026)', data: '22/mar/2027', tri: '1T27', names: 'LIGT3',
+      acao: 'Proposta preliminar da ANEEL: efeito médio de −3,79%. Sessão pública em 22 de janeiro, contribuições até o dia 28. Ler Parcela B, perdas e Fator X do novo ciclo. A data-base histórica é 15 de março; a ANEEL publicou 22 — monitorar.',
+      src: 'https://www.gov.br/aneel/pt-br/assuntos/noticias/2026/aneel-abre-consulta-publica-para-discutir-novas-tarifas-da-light-rj' },
+    { ev: 'Fator X: novo peso da satisfação do consumidor', data: 'jan/2027 (sem dia definido)', tri: '1T27', names: 'EQTL3, ENGI11, CPFE3, CMIG4, CPLE3, LIGT3',
+      acao: 'IASC, consumidor.gov.br e ouvidoria passam a pesar mais no Fator X. Ver o efeito por distribuidora.',
+      src: 'https://istoedinheiro.com.br/luz-energia-barata-satisfacao-consumidor' },
+    { ev: 'Fator X: produtividade recalculada todo ano (CP 20/2026)', data: 'jan/2027 em fase experimental (decisão final não localizada)', tri: '1T27', names: 'EQTL3, ENGI11, CPFE3, CMIG4, CPLE3, LIGT3',
+      acao: 'A proposta recalcula a produtividade anualmente e reconhece parte do investimento entre revisões. Confirmar o que foi aprovado antes de mexer no modelo.',
+      src: 'https://canalsolar.com.br/aneel-consulta-publica-remuneracao-distribuidoras/' },
+    { ev: 'UniversalizaSP: primeiro leilão de blocos', data: '1T27, sem mês definido', tri: '1T27', names: 'SBSP3',
+      acao: 'Municípios fora da área da Sabesp; participação dela não está confirmada.',
+      src: 'https://agenciainfra.com/blog/saneamento-sp-quer-leiloar-blocos-do-universaliza-em-ondas/' },
+    { ev: 'Reajustes CPFL Paulista, Energisa MT e Energisa MS', data: '08/abr/2027 (data-base; calendário da ANEEL ainda não publicado)', tri: '2T27', names: 'CPFE3, ENGI11',
+      acao: 'A receita diferida em 2026 deve entrar na conta de 2027.',
+      src: 'https://www.gov.br/mme/pt-br/assuntos/secretarias/secretaria-nacional-energia-eletrica/informativo-tarifario-do-setor-eletrico/informativo-tarifario-do-setor-eletrico-semestral-ano-2026.pdf/@@download/file' },
+    { ev: 'Leilão de Transmissão nº 1/2027', data: '30/abr/2027 (previsto)', tri: '2T27', names: 'ISAE4, TAEE11, ALUP11, AXIA3, CPLE3, CMIG4, ENGI11, EGIE3',
+      acao: '12 lotes em 13 estados, R$ 9,92 bi de investimento e o primeiro lote de baterias na rede básica; edital final previsto para o fim de março. Ler RAP, capex e deságio.',
+      src: 'https://cenarioenergia.com.br/2026/12/08/aneel-aprova-minuta-leilao-transmissao-1-2027-baterias-tcu/' },
+    { ev: 'Reajuste Sanepar (AGEPAR)', data: '17/mai/2027 (a confirmar; mesma vigência de 2026)', tri: '2T27', names: 'SAPR11',
+      acao: 'Em 2026 o índice foi de 2,4993%. À parte: a tabela sem PIS/Cofins depende do início da CBS, adiado para 1º de março — confirmar com a Agepar.',
+      src: 'https://financenews.com.br/2026/04/sanepar-agepar-decide-homologar-indice-de-reajuste-tarifario-anual-2026/' },
+    { ev: 'Processo tarifário da Cemig-D', data: '28/mai/2027 (data-base)', tri: '2T27', names: 'CMIG4',
+      acao: 'Data-base contratual; confirmar se é reajuste ou revisão.',
+      src: 'https://www.gov.br/mme/pt-br/assuntos/secretarias/secretaria-nacional-energia-eletrica/informativo-tarifario-do-setor-eletrico/informativo-tarifario-do-setor-eletrico-semestral-ano-2026.pdf/@@download/file' },
+    { ev: 'Reajustes RGE, Energisa Minas Rio e Copel-Dis', data: '19/jun, 22/jun e 24/jun/2027 (datas-base)', tri: '2T27', names: 'CPFE3, ENGI11, CPLE3',
+      acao: 'Na Copel-Dis, o valor diferido na revisão de 2026 deve ser recuperado nos processos seguintes.',
+      src: 'https://www.gov.br/mme/pt-br/assuntos/secretarias/secretaria-nacional-energia-eletrica/informativo-tarifario-do-setor-eletrico/informativo-tarifario-do-setor-eletrico-semestral-ano-2026.pdf/@@download/file' },
+    { ev: 'ANTT: leilões Rota Integração do Sul e Rota Portuária do Sul', data: 'jun/2027 (editais em março)', tri: '2T27', names: 'MOTV3, ECOR3',
+      acao: 'Abrem a carteira federal de leilões rodoviários de 2027.',
+      src: 'https://www.gov.br/transportes/pt-br/assuntos/concessoes/conteudos-rodovias-2026/roadshow-pt-v40-2026-10-22-web.pdf/@@display-file/file' },
+    { ev: 'Leilão de Sistemas Isolados', data: 'jun/2027 (proposta do MME)', tri: '2T27', names: 'ENEV3, EQTL3, ENGI11',
+      acao: '31 localidades em 8 lotes na região Norte, com mínimo de 30% de renováveis.',
+      src: 'https://eixos.com.br/energia-eletrica/mme-propoe-leilao-para-31-localidades-de-sistemas-isolados-em-junho-de-2027-com-minimo-de-30-de-renovaveis/' },
+  ],
+/*REG_FIM*/
+};
+function h2RegEvents() { return H2_REG_BY_SEM[h2Sem().id] || []; }
 const H2_MACRO = [
-  { tema: 'Selic / juros reais', leitura: 'Mercado vê Selic ~13,75% até fim/2026', impl: 'Bond proxies (TAEE11, EGIE3, ALUP11) e teses de dividendo (CPLE3, AXIA3) sob pressão de reprecificação — testar Equity Risk Premium.' },
-  { tema: 'Eleições 2026 (MG)', leitura: 'Privatização Cemig travada em ano eleitoral', impl: 'CMIG4: migrar tese de "prêmio de desestatização" para carrego de dividendos/resiliência; bear case status quo até 2027.' },
-  { tema: 'Risco hidrológico / GSF', leitura: 'CCEE liquida passivo histórico; alertas para o 2S26', impl: 'Geradoras (EGIE3, AURE3, ENEV3): forçar stress test de GSF — tail risk de margem hoje ausente das teses.' },
-  { tema: 'Renovação de concessões (distribuição)', leitura: 'Critérios rígidos de DEC/FEC; áreas podem ir a leilão', impl: 'EQTL3 e CPFE3 como consolidadoras: modelar upside orgânico de M&A de ativos não renovados.' },
-  { tema: 'Sabesp × Equatorial', leitura: 'EQTL3 é acionista de referência da SBSP3', impl: 'Tratar como par cruzado (não isolado): alocação de capex e sinergias mudam o xadrez do setor.' },
+/*MACRO_INI*/
+  { tema: 'Selic / juros reais', leitura: 'Selic em 13,75% (Copom de 9/dez manteve); Focus vê 12,75% no fim de 2027. Copom no semestre: 26–27/jan, 16–17/mar, 27–28/abr e 15–16/jun.',
+    impl: 'Custo de capital de toda a cobertura; mais sensível nos bond proxies (transmissão e saneamento) e nas teses de dividendo.' },
+  { tema: 'Minas Gerais pós-eleição', leitura: 'Cleitinho Azevedo eleito no 1º turno e contrário a privatizar a Cemig. Copasa privatizada em jun/2026, com a Equatorial como acionista de referência (30%).',
+    impl: 'CMIG4 sem gatilho de privatização no horizonte; CSMG3: acompanhar a fiscalização dos contratos e a cobrança de esgoto.' },
+  { tema: 'Risco hidrológico', leitura: 'ONS (CMSE de 9/dez) projeta os reservatórios do SIN entre 77% e 95,7% em 31/mai/2027; no cenário inferior, despacho térmico alto e risco de uso da reserva de potência em março.',
+    impl: 'Preço de energia e GSF nas geradoras (AXIA3, CPLE3, AURE3, EGIE3); despacho na ENEV3.' },
+  { tema: 'Renovação das concessões de distribuição', leitura: '17 contratos renovados. Pendentes: Enel Ceará e Enel SP (maioria na ANEEL por recomendar caducidade; julgamento suspenso por pedido de vista).',
+    impl: 'Contratos novos já assinados em EQTL3, ENGI11, CPFE3 e LIGT3 — conferir os termos em cada modelo; Enel SP é o caso aberto do setor.' },
+  { tema: 'Equatorial em Sabesp e Copasa', leitura: 'A Sabesp desistiu de disputar a Copasa; a Equatorial ficou como acionista de referência das duas (15% da Sabesp, 30% da Copasa).',
+    impl: 'EQTL3 carrega as duas participações no SOTP; SBSP3 × CSMG3 vira o par natural de saneamento.' },
+/*MACRO_FIM*/
 ];
-const H2_MONTHS = ['Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-// Plano de execução semana a semana — H2/2026 (do PDF Plano_Semanal_2H26). s/e = janela ISO p/ destacar a semana corrente.
+// ===== Semestre vigente — DERIVADO do início do plano (não há mais ano fixo no código) =====
+// Tudo que era "H2/2026" (meses da matriz de tiers e do scorecard, temporadas de balanço,
+// cabeçalhos, ano dos eventos regulatórios) sai daqui. Âncora = 3ª semana do plano
+// (início + 14 dias): um plano que começa na última semana de dez/jun cai no semestre certo.
+// Chaves do doc ganham o ano (te_<TK>_Jan27, var_0_Jan27, cov_4T26_<TK>…) — semestres
+// diferentes nunca mais colidem. ATENÇÃO: isso vale só para mês/temporada. O estado de
+// SEMANA (wk_/wkw_/wkd_/wkt_/wknote_/wkanchor_/wkday_/wkit_) segue preso ao NÚMERO da
+// semana: ao apontar o plano para outro semestre é preciso arquivar e purgar essas chaves.
+const H2_MES_ABBR = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+function h2Sem() {
+  const s0 = (H2_WEEKPLAN[0] && H2_WEEKPLAN[0].s) || dateKey(new Date());
+  const a = new Date(s0 + 'T00:00:00'); a.setDate(a.getDate() + 14);
+  const year = a.getFullYear(), half = a.getMonth() < 6 ? 1 : 2;
+  const yy = String(year % 100).padStart(2, '0'), yyPrev = String((year + 99) % 100).padStart(2, '0');
+  const m0 = half === 1 ? 0 : 6;
+  return {
+    year, half, yy, id: yy + 'h' + half,
+    label: 'H' + half + ' / ' + year, short: 'H' + half + '/' + year,
+    next: half === 1 ? 'H2/' + year : 'H1/' + (year + 1),
+    months: [0, 1, 2, 3, 4, 5].map(i => ({ id: H2_MES_ABBR[m0 + i] + yy, label: H2_MES_ABBR[m0 + i], m: m0 + i })),
+    // temporadas de balanço que caem no semestre: H1 = 4T do ano anterior (fev–mar) + 1T (mai);
+    // H2 = 2T (ago) + 3T (nov)
+    quarters: half === 1 ? ['4T' + yyPrev, '1T' + yy] : ['2T' + yy, '3T' + yy],
+  };
+}
+function h2Months() { return h2Sem().months; }
+// Plano de execução semana a semana. s/e = janela ISO p/ destacar a semana corrente.
 // Seed do dono: até dez/26 era o plano H2/2026 (26 semanas do PDF + replanejamento de
 // set/26) — APOSENTADO na limpeza de 25/dez/26 a pedido do Gabriel. O fallback agora é o
 // próprio plano em branco de H1/2027; o plano de cada conta vem do doc (planStart/planWeeks).
@@ -8285,28 +8552,30 @@ const H2_OBJ_DEFS = {};
 // Objetivos sem KR numérico (qualitativos)
 const H2_OBJ_QUAL = {};
 const H2_KR_DEFS = [];
+// st/note = fotografia de 25/dez/2026: último trimestre REALIZADO lido em cada modelo da
+// pasta Dias (não é opinião). O dono sobrescreve pela tela (covst_<TK> / covnota_<TK>).
 const H2_COV_DEFS = [
-  { t: 'SAPR11', sub: 'Saneamento', tier: 2, earn: '13/08', nota: 'A que preço comprar', st: 'updated', note: '1T26', star: false },
-  { t: 'SBSP3', sub: 'Saneamento', tier: 1, earn: '12/08', nota: 'URAE-2', st: 'updated', note: '1T26', star: false },
-  { t: 'CSMG3', sub: 'Saneamento', tier: 2, earn: '14/08', nota: 'First impressions pós-privatização', st: 'updated', note: '1T26', star: false },
-  { t: 'AURE3', sub: 'Geração', tier: 2, earn: '05/08', nota: 'Preço de energia no LP', st: 'fromzero', note: 'clone barato', star: false },
-  { t: 'EGIE3', sub: 'Geração', tier: 3, earn: '05/08', nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: '', star: false },
-  { t: 'ENEV3', sub: 'Geração', tier: 1, earn: '12/08', nota: 'Continuar grande (overweight)', st: 'updated', note: '1T26', star: false },
-  { t: 'ISAE4', sub: 'Transmissão', tier: 1, earn: '30/07', nota: 'Questão fiscal / SEFAZ', st: 'updated', note: '1T26', star: false },
-  { t: 'TAEE11', sub: 'Transmissão', tier: 3, earn: '11/08', nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: '', star: false },
-  { t: 'ALUP11', sub: 'Transmissão', tier: 2, earn: '06/08', nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: '', star: false },
-  { t: 'EQTL3', sub: 'Integrada', tier: 1, earn: '12/08', nota: 'Pd (Fator X) + receitas irrecuperáveis', st: 'updated', note: '1T26', star: false },
-  { t: 'ENGI11', sub: 'Integrada', tier: 1, earn: '06/08', nota: 'Pd (Fator X) + receitas irrecuperáveis', st: 'update', note: 'parou no 1T25', star: false },
-  { t: 'CPFE3', sub: 'Integrada', tier: 1, earn: '13/08', nota: 'Distribuição — clone barato', st: 'fromzero', note: '', star: false },
-  { t: 'CMIG4', sub: 'Integrada', tier: 1, earn: '07/08', nota: 'Risco político pós-eleição', st: 'fromzero', note: '', star: false },
-  { t: 'CPLE3', sub: 'Integrada', tier: 1, earn: '05/08', nota: 'Core: carrego + dividend yield (posição ativa)', st: 'updated', note: '1T26', star: false },
-  { t: 'AXIA3', sub: 'Integrada', tier: 1, earn: '05/08', nota: 'Preço de energia + dividendo', st: 'updated', note: '1T26', star: false },
-  { t: 'LIGT3', sub: 'Integrada', tier: 3, earn: '—', nota: 'Pós-RJ', st: 'fromzero', note: '', star: false },
-  { t: 'PASS3', sub: 'Integrada', tier: 3, earn: '13/08', nota: 'Radar; o preço já precifica o EDGE?', st: 'fromzero', note: '', star: false },
-  { t: 'MOTV3', sub: 'Infra', tier: 3, earn: '29/07', nota: 'Template de rodovias', st: 'fromzero', note: '', star: false },
-  { t: 'ECOR3', sub: 'Infra', tier: 3, earn: '30/07', nota: 'Clone do template de rodovias', st: 'fromzero', note: '', star: false },
-  { t: 'AMBP3', sub: 'Waste', tier: 3, earn: '—', nota: 'Distressed — não modelar', st: 'watch', note: '', star: false },
-  { t: 'ORVR3', sub: 'Waste', tier: 1, earn: '13/08', nota: 'Iniciação de cobertura (pós-M&A Holding Vital)', st: 'fromzero', note: '', star: false },
+  { t: 'SAPR11', sub: 'Saneamento', tier: 2, nota: 'A que preço comprar', st: 'update', note: '2T26 · falta o 3T26', star: false },
+  { t: 'SBSP3', sub: 'Saneamento', tier: 1, nota: 'URAE-2', st: 'update', note: '2T26 · falta o 3T26', star: false },
+  { t: 'CSMG3', sub: 'Saneamento', tier: 2, nota: 'First impressions pós-privatização', st: 'update', note: '1T26 · faltam 2T26 e 3T26', star: false },
+  { t: 'AURE3', sub: 'Geração', tier: 2, nota: 'Preço de energia no LP', st: 'update', note: 'V1 novo no 4T25 · limpar erros', star: false },
+  { t: 'EGIE3', sub: 'Geração', tier: 3, nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: 'só a casca da Copel', star: false },
+  { t: 'ENEV3', sub: 'Geração', tier: 1, nota: 'Continuar grande (overweight)', st: 'update', note: '4T25 · faltam 3 trimestres', star: false },
+  { t: 'ISAE4', sub: 'Transmissão', tier: 1, nota: 'Questão fiscal / SEFAZ', st: 'updated', note: '3T26 · JVs ainda no 3T25', star: false },
+  { t: 'TAEE11', sub: 'Transmissão', tier: 3, nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: 'sem modelo · clonar ISAE V20', star: false },
+  { t: 'ALUP11', sub: 'Transmissão', tier: 2, nota: 'Sem ângulo — bond proxy', st: 'fromzero', note: 'parado no 4T20 · refazer sobre ISAE V20', star: false },
+  { t: 'EQTL3', sub: 'Integrada', tier: 1, nota: 'Pd (Fator X) + receitas irrecuperáveis', st: 'updated', note: '3T26 · rolar a data-base', star: false },
+  { t: 'ENGI11', sub: 'Integrada', tier: 1, nota: 'Pd (Fator X) + receitas irrecuperáveis', st: 'update', note: '4T24 (EPB no 3T25) · 7 trimestres', star: false },
+  { t: 'CPFE3', sub: 'Integrada', tier: 1, nota: 'Distribuição — clone barato', st: 'update', note: 'rebuild pela metade · 3T25', star: false },
+  { t: 'CMIG4', sub: 'Integrada', tier: 1, nota: 'Risco político pós-eleição', st: 'fromzero', note: 'parado no 3T21 · refazer', star: false },
+  { t: 'CPLE3', sub: 'Integrada', tier: 1, nota: 'Core: carrego + dividend yield (posição ativa)', st: 'update', note: '1T26 · faltam 2T26 e 3T26', star: false },
+  { t: 'AXIA3', sub: 'Integrada', tier: 1, nota: 'Preço de energia + dividendo', st: 'update', note: '2T26 parcial · falta o 3T26', star: false },
+  { t: 'LIGT3', sub: 'Integrada', tier: 3, nota: 'Pós-RJ', st: 'fromzero', note: 'parado no 1T22 · pré-RJ', star: false },
+  { t: 'PASS3', sub: 'Integrada', tier: 3, nota: 'Radar; o preço já precifica o EDGE?', st: 'fromzero', note: 'casca V0 · Comgás até o 4T25', star: false },
+  { t: 'MOTV3', sub: 'Infra', tier: 3, nota: 'Template de rodovias', st: 'update', note: 'parado no 2T24', star: false },
+  { t: 'ECOR3', sub: 'Infra', tier: 3, nota: 'Clone do template de rodovias', st: 'fromzero', note: 'parado no 1T22', star: false },
+  { t: 'AMBP3', sub: 'Waste', tier: 3, nota: 'Distressed — não modelar', st: 'watch', note: '', star: false },
+  { t: 'ORVR3', sub: 'Waste', tier: 1, nota: 'Iniciação de cobertura (pós-M&A Holding Vital)', st: 'updated', note: '3T26 · falta o preço-alvo', star: false },
 ];
 const H2_SC_DEFS = [
   { dim: 'Resultado', q: 'Gerei impacto?', metric: 'Teses aprovadas em comitê; hit rate das calls; P&L attribution' },
@@ -8314,7 +8583,6 @@ const H2_SC_DEFS = [
   { dim: 'Aprendizado', q: 'Fiquei mais forte?', metric: 'Deep dives concluídos; conversas com especialistas; erros documentados' },
   { dim: 'Energia / capacidade', q: 'Sustentei o ritmo?', metric: 'Horas de deep work/semana; reuniões recusadas ou delegadas; buffer usado' },
 ];
-const H2_PARES_META = [0, 0, 9, 9, 9, 9];
 const H2_ST_LABEL = { updated: 'Atualizado', fromzero: 'Do zero', update: 'Atualizar', watch: 'Só watch' };
 function h2VarTok(v) { return v === 'V' ? H2_TOK.green : v === 'A' ? H2_TOK.gold : v === 'R' ? H2_TOK.red : H2_TOK.gray; }
 
@@ -8384,17 +8652,19 @@ function renderH2Section() {
 // (Seção Retrospectiva H1 removida a pedido — dados retro_*/les_* preservados no store, sem UI)
 
 function h2SecCalendario() {
-  const earn = H2_EARNINGS.map(e => `
+  const S = h2Sem();
+  const earn = h2EarningsWindows().map(e => `
     <div class="h2-card">
       <div class="h2-card-h">${escapeHtml(e.per)} <span class="h2-note" style="font-weight:400">· ${escapeHtml(e.tri)}</span></div>
       <div class="h2-note" style="margin-bottom:8px;color:var(--text-muted)">${escapeHtml(e.what)}</div>
       <div style="font-family:var(--h2-mono);font-size:12px;color:var(--accent)">${escapeHtml(e.ini)} → ${escapeHtml(e.fim)}</div>
+      <div class="h2-note" style="margin-top:6px">${e.n ? e.n + ' names com data de divulgação cadastrada — ver Cobertura.' : 'Janela típica: as datas desta temporada ainda não foram cadastradas — confirme no RI de cada name.'}</div>
     </div>`).join('');
-  const dw = H2_DEEPWORK.map(d => `<tr><td class="mono" style="white-space:nowrap;color:var(--text)">${escapeHtml(d.w)}</td><td>${escapeHtml(d.f)}</td></tr>`).join('');
-  const cad = H2_CADENCE.map(x => `<tr><td style="font-weight:600;white-space:nowrap">${escapeHtml(x.fr)}</td><td class="mono">${escapeHtml(x.du)}</td><td class="h2-note">${escapeHtml(x.w)}</td></tr>`).join('');
+  const dw = h2DeepWork().map(d => `<tr><td class="mono" style="white-space:nowrap;color:var(--text)">${escapeHtml(d.w)}</td><td>${escapeHtml(d.f)}</td></tr>`).join('');
+  const cad = h2Cadence().map(x => `<tr><td style="font-weight:600;white-space:nowrap">${escapeHtml(x.fr)}</td><td class="mono">${escapeHtml(x.du)}</td><td class="h2-note">${escapeHtml(x.w)}</td></tr>`).join('');
   return `<div class="h2-sec">
     <div class="h2-eyebrow">05 · quando fazer o quê</div>
-    <h1 class="h2-h1">Calendário & cadência — H2 / 2026</h1>
+    <h1 class="h2-h1">Calendário & cadência — ${S.label}</h1>
     <p class="h2-lead">As duas earnings seasons são os picos; entre elas ficam as janelas de deep work. A cadência de revisão mantém os OKRs vivos.</p>
     ${earn}
     <div class="h2-eyebrow" style="margin:24px 0 0">Janelas de deep work</div>
@@ -8405,13 +8675,16 @@ function h2SecCalendario() {
 }
 
 function h2SecRegulatorio() {
-  // 3T26 = champagne (temporada em curso), 4T26 = azul — igual ao design
-  const cards = H2_REG_EVENTS.map(e => {
-    const tok = e.tri === '3T26' ? H2_TOK.purple : H2_TOK.blue;
+  const S = h2Sem(), evs = h2RegEvents();
+  // 1º trimestre da lista = creme (o que vem primeiro), o seguinte = azul — igual ao design
+  const tris = [...new Set(evs.map(e => e.tri))];
+  const nCal = evs.filter(e => h2RegDateKeys(e.data, S.year).length).length; // só evento com dia marcado vira evento
+  const cards = evs.map(e => {
+    const tok = e.tri === tris[0] ? H2_TOK.purple : H2_TOK.blue;
     return `<div class="h2-card h2-evcard">
-      <div class="h2-ev-top"><span class="h2-ev-title">${escapeHtml(e.ev)}</span><span class="h2-badge" style="${h2Badge(tok)}">${e.tri}</span></div>
+      <div class="h2-ev-top"><span class="h2-ev-title">${escapeHtml(e.ev)}</span><span class="h2-badge" style="${h2Badge(tok)}">${escapeHtml(e.tri)}</span></div>
       <div class="h2-ev-date">${escapeHtml(e.data)} · ${escapeHtml(e.names)}</div>
-      <div class="h2-note">${escapeHtml(e.acao)}</div>
+      <div class="h2-note">${escapeHtml(e.acao)}${e.src ? ` <a href="${escapeHtml(e.src)}" target="_blank" rel="noopener noreferrer" style="color:var(--text-subtle);white-space:nowrap">fonte ↗</a>` : ''}</div>
     </div>`;
   }).join('');
   const macro = H2_MACRO.map(m => `<div class="h2-card h2-evcard">
@@ -8421,12 +8694,11 @@ function h2SecRegulatorio() {
     </div>`).join('');
   return `<div class="h2-sec">
     <div class="h2-eyebrow">06 · gatilhos das teses</div>
-    <h1 class="h2-h1">Calendário regulatório — H2 / 2026</h1>
-    <p class="h2-lead">Eventos regulatórios do setor elétrico são gatilhos das teses — bloqueie-os como capacidade comprometida. Fonte: MME/ANEEL/CCEE.</p>
-    <button id="h2RegAdd" style="margin-top:14px;padding:10px 16px;border-radius:10px;border:1px solid var(--border-strong);background:var(--card-elev);color:var(--text);font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer">Adicionar os 8 ao calendário</button>
-    ${cards}
-    <div class="h2-eyebrow" style="margin:24px 0 0">Temas macro</div>
-    ${macro}
+    <h1 class="h2-h1">Calendário regulatório — ${S.label}</h1>
+    <p class="h2-lead">Eventos regulatórios do setor são gatilhos das teses — bloqueie-os como capacidade comprometida. Cada data traz a fonte; "previsto" = cronograma indicativo, confirme antes de se comprometer.</p>
+    ${nCal ? `<button id="h2RegAdd" style="margin-top:14px;padding:10px 16px;border-radius:10px;border:1px solid var(--border-strong);background:var(--card-elev);color:var(--text);font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer">Adicionar ${nCal === evs.length ? 'os ' + nCal : nCal + ' com data marcada'} ao calendário</button>` : ''}
+    ${cards || `<div class="h2-card"><div class="h2-note">Nenhum evento regulatório cadastrado para ${S.label} ainda.</div></div>`}
+    ${macro ? `<div class="h2-eyebrow" style="margin:24px 0 0">Temas macro</div>${macro}` : ''}
   </div>`;
 }
 
@@ -8434,7 +8706,7 @@ function h2SecRegulatorio() {
 // Tudo editável: texto/datas salvam no store como override (wkw_N / wkd_N); o tipo cicla no clique (wkt_N).
 // Os valores do PDF ficam como seed em H2_WEEKPLAN.
 // ===== Plano configurável (multiusuário) =====
-// O plano do dono (H2/2026) fica como SEED. Pra outros logins (timerIsOwner='0', vindo
+// O plano do dono fica como SEED (em branco desde dez/26). Pra outros logins (timerIsOwner='0', vindo
 // do /api/whoami) — ou quando o doc h2Plan tem planStart — as semanas são GERADAS em
 // branco: início (segunda) + nº de semanas; o usuário preenche (overrides wkw_/wkd_/wkt_
 // sincronizam normal). H2_WEEKPLAN é const-ARRAY: muta-se o CONTEÚDO in place e todos os
@@ -8481,7 +8753,7 @@ function h2SubsToggle(id) {
 }
 // Itens recorrentes do plano (criados no app; vivem no store e sincronizam)
 function h2WkItemsArr(D) { return Array.isArray(D.h2WkItems) ? D.h2WkItems : []; }
-// 1ª semana de cada mês do semestre = primeira semana cujo início cai naquele mês (jul–dez)
+// 1ª semana de cada mês do plano = primeira semana cujo início cai naquele mês
 function h2WkFirstWeeks() {
   const seen = new Set(), out = new Set();
   // Plano gerado: 1ª semana de CADA mês (chave ano-mês, plano pode cruzar o ano).
@@ -8705,9 +8977,9 @@ function h2SecPlano(D) {
     <button type="button" class="h2-add-btn" id="h2WkAddItem" style="margin-top:10px">+ Adicionar item recorrente</button>
   </div>`;
   return `<div class="h2-sec">
-    <div class="h2-eyebrow">execução semana a semana${_h2CustomPlan ? '' : ' · H2/2026'}</div>
+    <div class="h2-eyebrow">execução semana a semana${h2IsOwner() ? ' · ' + h2Sem().short : ''}</div>
     <h1 class="h2-h1">Plano semanal</h1>
-    ${_h2CustomPlan ? `<p class="h2-lead">Uma linha por semana: clique no texto pra escrever os tópicos (um por linha), marque o feito, arraste itens entre semanas — e no calendário, entre dias. Configure o início e o tamanho do plano abaixo.</p>
+    <p class="h2-lead">Uma linha por semana: clique no texto pra escrever os tópicos (um por linha), marque o feito, arraste itens entre semanas — e no calendário, entre dias. Configure o início e o tamanho do plano abaixo.</p>
     <div class="h2-card" style="margin-top:14px">
       <div class="h2-card-h">Configuração do plano</div>
       <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:8px">
@@ -8715,7 +8987,7 @@ function h2SecPlano(D) {
         <label class="h2-note" style="display:flex;gap:8px;align-items:center;margin:0">semanas <input type="number" class="h2-ta" id="h2PlanWeeks" min="4" max="52" value="${escapeHtml(String(parseInt(D.planWeeks, 10) || H2_WEEKPLAN.length))}" style="min-height:0;padding:7px 9px;width:70px"></label>
       </div>
       <div class="h2-note" style="margin-top:6px">O conteúdo escrito fica preso à NUMERAÇÃO da semana (semana 3 continua semana 3 se o início mudar).</div>
-    </div>` : `<p class="h2-lead">Uma linha por semana. As janelas de balanço (2T26 e 3T26) são capacidade comprometida — nas outras semanas você constrói as ≥3 empresas novas e roda O3/O6/O7. Regra do 1,5×: multiplique toda estimativa por 1,5 antes de comprometer prazo. As 3 empresas novas: Nova #1 entrega em jul; Nova #2 e #3 no bloco de nov, pós-3T26.</p>`}
+    </div>
     ${itemsCard}
     <div class="h2-ticker" id="h2PlanProgress" style="margin:14px 0 4px">${done} de ${total} semanas concluídas</div>
     <div class="h2-table-wrap"><table class="h2-table"><thead><tr>
@@ -8728,8 +9000,26 @@ function h2SecPlano(D) {
 // e exporta em TEXTO pronto pra colar na autoavaliação do Notion. =====
 function h2FechamentoData() {
   const D = loadH2();
-  const start = H2_WEEKPLAN[0].s;
-  const endCap = dateKey(new Date());
+  const hojeK = dateKey(new Date());
+  // Plano novo ainda NÃO começou (ex.: 25/dez com plano a partir de 04/jan) → o que há pra
+  // fechar é o período ANTERIOR: do início do semestre-calendário passado até a véspera do
+  // plano. Só dado derivado do histórico — "feita"/tipo/nota de semana eram do plano antigo.
+  const prev = H2_WEEKPLAN[0].s > hojeK && !isNaN(new Date(H2_WEEKPLAN[0].s + 'T00:00:00'));
+  let WK = H2_WEEKPLAN;
+  if (prev) {
+    const S = h2Sem();
+    // semestre-calendário anterior ao do plano; se até ele ainda está no futuro (plano
+    // marcado pra mais de um semestre à frente), recua de 6 em 6 meses até conter hoje
+    let mAbs = (S.half === 1 ? S.year - 1 : S.year) * 12 + (S.half === 1 ? 6 : 0);
+    let ini = mondayOf(new Date(Math.floor(mAbs / 12), mAbs % 12, 1));
+    for (let g = 0; g < 40 && dateKey(ini) > hojeK; g++) { mAbs -= 6; ini = mondayOf(new Date(Math.floor(mAbs / 12), mAbs % 12, 1)); }
+    const fim = new Date(H2_WEEKPLAN[0].s + 'T00:00:00');
+    WK = h2BuildWeeks(dateKey(ini), Math.max(1, Math.round((fim - ini) / (7 * 86400000))));
+  }
+  const start = WK[0].s;
+  // teto no domingo da última semana: depois que o plano acaba, o fechamento não incha
+  const fimPlano = h2AddDays(WK[WK.length - 1].s, 6);
+  const endCap = hojeK < fimPlano ? hojeK : fimPlano;
   const history = loadHistory();
   const sleep = loadSleep();
   const hoursByCat = {}; let totalMs = 0;
@@ -8745,14 +9035,14 @@ function h2FechamentoData() {
     if (t > 0) weeklyTargetByCat[c] = t;
   }
   const weeks = [];
-  for (const x of H2_WEEKPLAN) {
+  for (const x of WK) {
     if (x.s > endCap) break;
     let ms = 0;
     for (let d = new Date(x.s + 'T00:00:00'); dateKey(d) <= x.e; d.setDate(d.getDate() + 1)) {
       const day = history[dateKey(d)] || {};
       for (const c in day) ms += day[c];
     }
-    weeks.push({ n: x.n, d: x.d, t: x.t, ms, done: !!D['wk_' + x.n], note: D['wknote_' + x.n] || '' });
+    weeks.push({ n: x.n, d: prev ? x.d : (D['wkd_' + x.n] != null ? D['wkd_' + x.n] : x.d), t: prev ? '' : (D['wkt_' + x.n] || x.t), ms, done: prev ? null : !!D['wk_' + x.n], note: prev ? '' : (D['wknote_' + x.n] || '') });
   }
   let sSum = 0, sN = 0, rSum = 0, rN = 0;
   for (const dk in sleep) {
@@ -8762,7 +9052,7 @@ function h2FechamentoData() {
     if (e && typeof e.recovery === 'number') { rSum += e.recovery; rN++; }
   }
   return {
-    start, endCap, hoursByCat, totalMs, weeklyTargetByCat, weeks,
+    prev, start, endCap, hoursByCat, totalMs, weeklyTargetByCat, weeks,
     sleepAvgH: sN ? (sSum / sN / 60) : null,
     recoveryAvg: rN ? Math.round(rSum / rN) : null,
     rec: computeRecords(),
@@ -8786,7 +9076,7 @@ function h2FechamentoText() {
   }
   L.push('');
   L.push('EXECUÇÃO SEMANA A SEMANA:');
-  for (const w of F.weeks) L.push(`- S${w.n} (${w.d}) [${w.t}] ${fmt1(w.ms / 3600000)}h ${w.done ? '✓' : '· aberta'}`);
+  for (const w of F.weeks) L.push(`- S${w.n} (${w.d})${w.t ? ' [' + w.t + ']' : ''} ${fmt1(w.ms / 3600000)}h${w.done == null ? '' : (w.done ? ' ✓' : ' · aberta')}`);
   L.push('');
   if (F.sleepAvgH != null) {
     L.push(`Sono médio: ${fmt1(F.sleepAvgH)}h/noite` + (F.recoveryAvg != null ? ` · recovery médio ${F.recoveryAvg}%` : '') + '.');
@@ -8812,12 +9102,13 @@ function h2SecFechamento(D) {
     return `<tr><td>${escapeHtml(c)}</td><td class="mono">${fmt1(done)}h</td><td class="mono">${fmt1(wAvg)}h/sem</td><td class="mono">${tgt ? fmt1(tgt) + 'h/sem' : '—'}</td><td class="mono">${pct != null ? pct + '%' : '—'}</td></tr>`;
   }).join('');
   const wkRows = F.weeks.map(w =>
-    `<tr${w.done ? ' style="opacity:.55"' : ''}><td class="mono" style="text-align:center">${w.n}</td><td class="mono" style="white-space:nowrap">${escapeHtml(w.d)}</td><td>${escapeHtml(w.t)}</td><td class="mono">${fmt1(w.ms / 3600000)}h</td><td style="text-align:center">${w.done ? '✓' : ''}</td></tr>`).join('');
+    `<tr${w.done ? ' style="opacity:.55"' : ''}><td class="mono" style="text-align:center">${w.n}</td><td class="mono" style="white-space:nowrap">${escapeHtml(w.d)}</td><td>${escapeHtml(w.t || '—')}</td><td class="mono">${fmt1(w.ms / 3600000)}h</td><td style="text-align:center">${w.done == null ? '—' : (w.done ? '✓' : '')}</td></tr>`).join('');
   const notes = F.weeks.filter(w => w.note).map(w =>
     `<div class="h2-card"><div class="h2-card-h">Semana ${w.n} <span class="h2-note" style="font-weight:400">· ${escapeHtml(w.d)}</span></div><div class="h2-note" style="color:var(--text-muted)">${escapeHtml(w.note)}</div></div>`).join('');
   return `<div class="h2-sec">
     <div class="h2-card">
       <div class="h2-card-h">Fechamento · ${escapeHtml(F.start)} → ${escapeHtml(F.endCap)}</div>
+      ${F.prev ? `<div class="h2-note" style="margin-bottom:8px;color:var(--warn)">O plano de ${h2Sem().label} começa em ${escapeHtml(H2_WEEKPLAN[0].d.split('–')[0])} — até lá, este é o fechamento do período anterior (horas derivadas do histórico).</div>` : ''}
       <div class="h2-note" style="margin-bottom:8px">Total de foco: <b>${fmt1(F.totalMs / 3600000)}h</b> em ${F.weeks.length} semanas (média ${fmt1(F.totalMs / 3600000 / Math.max(1, F.weeks.length))}h/sem).${F.sleepAvgH != null ? ` Sono médio ${fmt1(F.sleepAvgH)}h/noite${F.recoveryAvg != null ? ` · recovery ${F.recoveryAvg}%` : ''}.` : ''}</div>
       <div class="h2-note" style="color:var(--text-muted)">Recordes: dia ${formatDuration(F.rec.bestDayMs || 0)} · semana ${formatDuration(F.rec.bestWeekMs || 0)} · streak ${F.rec.bestStreak || 0}d.</div>
       <button type="button" class="sono-add-btn" id="h2CopyFechamento" style="margin-top:12px">Copiar resumo pro Notion</button>
@@ -9502,7 +9793,7 @@ function h2SecOkrs(D) {
   const opA = h2Agg(D, h2OpCodes(D)), alA = h2Agg(D, h2AlCodes(D));
   const opList = h2OpCodes(D).map((c, i) => i ? c.replace('KR', '') : c).join(' · ') || '—';
   const alList = h2AlCodes(D).map((c, i) => i ? c.replace('KR', '') : c).join(' · ') || '—';
-  const ns = D['northstar'] != null ? D['northstar'] : 'Gerar alpha no fundo com minha cobertura de energia';
+  const ns = D['northstar'] != null ? D['northstar'] : ''; // sem frase-seed: a de 2026 saiu na limpeza
   return `<div class="h2-sec">
     <div class="h2-eyebrow">01 · objetivos & key results</div>
     <h1 class="h2-h1">OKRs</h1>
@@ -9622,16 +9913,16 @@ function h2TierCount(D, t, m) {
 function h2TierCountsHtml(D) {
   const rows = [1, 2, 3].map(t => {
     const tok = h2TierTok(t);
-    return `<tr><td><span class="h2-badge" style="${h2Badge(tok)}">Tier ${t}</span></td>${H2_MONTHS.map(m => `<td class="mono" style="text-align:center;color:${tok.c}">${h2TierCount(D, t, m)}</td>`).join('')}</tr>`;
+    return `<tr><td><span class="h2-badge" style="${h2Badge(tok)}">Tier ${t}</span></td>${h2Months().map(m => `<td class="mono" style="text-align:center;color:${tok.c}">${h2TierCount(D, t, m.id)}</td>`).join('')}</tr>`;
   }).join('');
-  const total = `<tr><td style="font-weight:600">Total</td>${H2_MONTHS.map(() => `<td class="mono" style="text-align:center;color:var(--text-muted)">${H2_COV_DEFS.length}</td>`).join('')}</tr>`;
+  const total = `<tr><td style="font-weight:600">Total</td>${h2Months().map(() => `<td class="mono" style="text-align:center;color:var(--text-muted)">${H2_COV_DEFS.length}</td>`).join('')}</tr>`;
   return rows + total;
 }
 function h2SecTiers(D) {
-  const head = `<tr><th style="position:sticky;left:0;background:var(--card)">Name</th>${H2_MONTHS.map(m => `<th style="text-align:center">${m}</th>`).join('')}</tr>`;
+  const head = `<tr><th style="position:sticky;left:0;background:var(--card)">Name</th>${h2Months().map(m => `<th style="text-align:center">${m.label}</th>`).join('')}</tr>`;
   const rows = H2_COV_DEFS.map(c => {
-    const cells = H2_MONTHS.map(m => {
-      const id = 'te_' + c.t + '_' + m;
+    const cells = h2Months().map(m => {
+      const id = 'te_' + c.t + '_' + m.id;
       const v = D[id] != null ? D[id] : String(c.tier);
       const tok = h2TierTok(+v);
       return `<td style="padding:5px 4px;min-width:52px"><select class="h2-sel" data-h2sel="${id}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${[1, 2, 3].map(n => `<option value="${n}"${+v === n ? ' selected' : ''}>${n}</option>`).join('')}</select></td>`;
@@ -9640,11 +9931,11 @@ function h2SecTiers(D) {
   }).join('');
   return `<div class="h2-sec">
     <div class="h2-eyebrow">03 · o tier pode mudar ao longo do semestre</div>
-    <h1 class="h2-h1">Evolução da tierização — H2 / 2026</h1>
+    <h1 class="h2-h1">Evolução da tierização — ${h2Sem().label}</h1>
     <p class="h2-lead">Ajuste o tier de atenção de cada name mês a mês. As contagens embaixo se atualizam sozinhas.</p>
     <div class="h2-table-wrap"><table class="h2-table" style="min-width:560px"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
     <div class="h2-eyebrow" style="margin:22px 0 0">Contagem por tier</div>
-    <div class="h2-table-wrap"><table class="h2-table" style="min-width:480px"><thead><tr><th>Tier</th>${H2_MONTHS.map(m => `<th style="text-align:center">${m}</th>`).join('')}</tr></thead><tbody id="h2TierCounts">${h2TierCountsHtml(D)}</tbody></table></div>
+    <div class="h2-table-wrap"><table class="h2-table" style="min-width:480px"><thead><tr><th>Tier</th>${h2Months().map(m => `<th style="text-align:center">${m.label}</th>`).join('')}</tr></thead><tbody id="h2TierCounts">${h2TierCountsHtml(D)}</tbody></table></div>
   </div>`;
 }
 function bindH2Tiers(c) {
@@ -9656,25 +9947,52 @@ function bindH2Tiers(c) {
 }
 
 // -- Seção 03 · Cobertura --
-// Mês corrente dentro do H2 (Jul..Dez; antes de julho trava em Jul)
-function h2CurMonth() { const m = new Date().getMonth(); return m < 6 ? 'Jul' : (H2_MONTHS[m - 6] || 'Dez'); }
+// Mês corrente DENTRO do semestre vigente (índice 0..5): antes do início trava no 1º mês,
+// depois do fim trava no último — o semestre só "anda" entre o início e o fim dele.
+function h2CurMonthIdx() {
+  const S = h2Sem(), now = new Date();
+  const idx = (now.getFullYear() - S.year) * 12 + now.getMonth() - S.months[0].m;
+  return Math.min(5, Math.max(0, idx));
+}
+function h2CurMonth() { return h2Months()[h2CurMonthIdx()]; }
 // Tier efetivo do name no mês corrente (puxado da matriz "Evolução de tiers"; fallback = seed)
-function h2EffTier(D, c) { const v = D['te_' + c.t + '_' + h2CurMonth()]; return v != null ? +v : c.tier; }
-// Temporada em curso p/ "modelo atualizado": Jul–Set cobra o 2T26; Out–Dez cobra o 3T26
-function h2CurQuarter() { return ['Out', 'Nov', 'Dez'].includes(h2CurMonth()) ? '3T26' : '2T26'; }
-function h2CovKey(q, t) { return (q === '3T26' ? 'cov3_' : 'cov_') + t; }
+function h2EffTier(D, c) { const v = D['te_' + c.t + '_' + h2CurMonth().id]; return v != null ? +v : c.tier; }
+// Temporada em curso p/ "modelo atualizado": 1ª metade do semestre cobra a 1ª temporada
+// (H1: jan–mar → 4T do ano anterior; H2: jul–set → 2T), a 2ª metade cobra a seguinte.
+function h2CurQuarter() { return h2Sem().quarters[h2CurMonthIdx() < 3 ? 0 : 1]; }
+function h2CovKey(q, t) { return 'cov_' + q + '_' + t; }
+// Data de divulgação por temporada (H2_EARN_DATES); '' quando ainda não cadastrada
+function h2EarnDate(t, q) { const m = H2_EARN_DATES[q]; return (m && m[t]) || ''; }
+// Temporada pelo CALENDÁRIO (independe do plano): a em curso ou a próxima. dez–mar → 4T do
+// exercício que fecha em dez (sai fev–mar); abr–mai → 1T; jun–ago → 2T; set–nov → 3T.
+function h2SeasonNow(d) {
+  const now = d || new Date(), m = now.getMonth(), y = now.getFullYear();
+  const yy = v => String(v % 100).padStart(2, '0');
+  if (m === 11) return '4T' + yy(y);
+  if (m <= 2) return '4T' + yy(y - 1);
+  if (m <= 4) return '1T' + yy(y);
+  if (m <= 7) return '2T' + yy(y);
+  return '3T' + yy(y);
+}
+// 'DD/MM' de uma temporada → 'YYYY-MM-DD' (o 4T é divulgado no ano SEGUINTE ao do exercício)
+function h2EarnDateKey(q, ddmm) {
+  const m = /^(\d{2})\/(\d{2})$/.exec(String(ddmm || ''));
+  if (!m) return null;
+  const y = 2000 + (+q.slice(2)) + (q[0] === '4' ? 1 : 0);
+  return y + '-' + m[2] + '-' + m[1];
+}
 
 let h2CovView = localStorage.getItem('timerH2CovView') || 'cards';
 let h2CovSortKey = localStorage.getItem('timerH2CovSortKey') || '';   // coluna ativa ('' = ordem original)
 let h2CovSortDir = localStorage.getItem('timerH2CovSortDir') || 'asc';
 // Valor de ordenação por coluna (estilo filtro do Excel: clicar no cabeçalho)
 const H2_COV_ACCESSOR = {
-  '2t': (D, c) => (D['cov_' + c.t] ? 0 : 1),
-  '3t': (D, c) => (D['cov3_' + c.t] ? 0 : 1),
+  q1: (D, c) => (D[h2CovKey(h2Sem().quarters[0], c.t)] ? 0 : 1),
+  q2: (D, c) => (D[h2CovKey(h2Sem().quarters[1], c.t)] ? 0 : 1),
   name: (D, c) => c.t,
   tier: (D, c) => h2EffTier(D, c),
   sub: (D, c) => c.sub,
-  earn: (D, c) => { const m = String(c.earn || '').match(/(\d{2})\/(\d{2})/); return m ? (+m[2]) * 100 + (+m[1]) : 9999; },
+  earn: (D, c) => { const m = String(h2EarnDate(c.t, h2CurQuarter())).match(/(\d{2})\/(\d{2})/); return m ? (+m[2]) * 100 + (+m[1]) : 9999; },
   status: (D, c) => ({ updated: 0, update: 1, fromzero: 2, watch: 3 }[D['covst_' + c.t] || c.st] ?? 9),
   tese: (D, c) => String(D['covnota_' + c.t] != null ? D['covnota_' + c.t] : c.nota).toLowerCase(),
 };
@@ -9688,7 +10006,11 @@ function h2CovSorted(D) {
     .map(x => x.c);
 }
 function h2SecCobertura(D) {
-  const mes = h2CurMonth();
+  const mes = h2CurMonth().label;
+  const [q1, q2] = h2Sem().quarters, qCur = h2CurQuarter();
+  const chk = (q, c) => `<input type="checkbox" class="h2-check" data-h2check="${h2CovKey(q, c.t)}"${D[h2CovKey(q, c.t)] ? ' checked' : ''}>`;
+  // datas de divulgação das duas temporadas do semestre (só as que já estão cadastradas)
+  const earnTxt = c => [q1, q2].map(q => h2EarnDate(c.t, q) ? `${q}: ${h2EarnDate(c.t, q)}` : '').filter(Boolean).join(' · ');
   const t1 = H2_COV_DEFS.filter(c => h2EffTier(D, c) === 1), t2 = H2_COV_DEFS.filter(c => h2EffTier(D, c) === 2), t3 = H2_COV_DEFS.filter(c => h2EffTier(D, c) === 3);
   const stSel = c => {
     const st = D['covst_' + c.t] || c.st;
@@ -9698,8 +10020,8 @@ function h2SecCobertura(D) {
   const notaVal = c => D['covnota_' + c.t] != null ? D['covnota_' + c.t] : c.nota;
   const checks = c => `
     <div class="h2-cov-checks">
-      <label class="h2-cov-q"><input type="checkbox" class="h2-check" data-h2check="cov_${c.t}"${D['cov_' + c.t] ? ' checked' : ''}>2T26</label>
-      <label class="h2-cov-q"><input type="checkbox" class="h2-check" data-h2check="cov3_${c.t}"${D['cov3_' + c.t] ? ' checked' : ''}>3T26</label>
+      <label class="h2-cov-q">${chk(q1, c)}${q1}</label>
+      <label class="h2-cov-q">${chk(q2, c)}${q2}</label>
     </div>`;
   const covCard = c => {
     const eff = h2EffTier(D, c);
@@ -9707,7 +10029,7 @@ function h2SecCobertura(D) {
       ${checks(c)}
       <div class="h2-cov-main">
         <div class="h2-cov-top"><span class="h2-ticker">${c.t}</span><span class="h2-badge" style="${h2Badge(h2TierTok(eff))}" title="Tier de ${mes} (Evolução de tiers)">T${eff}</span>${stSel(c)}</div>
-        <div class="h2-cov-sub">${escapeHtml(c.sub)} · earn 2T26: ${escapeHtml(c.earn)}</div>
+        <div class="h2-cov-sub">${escapeHtml(c.sub)}${earnTxt(c) ? ' · earn ' + escapeHtml(earnTxt(c)) : ''}</div>
         <input class="h2-atual h2-nota-in" data-h2key="covnota_${c.t}" value="${escapeHtml(String(notaVal(c)))}" placeholder="tese…">
         ${c.note ? `<div class="h2-cov-tag"${c.star ? '' : ' style="color:var(--text-subtle)"'}>${escapeHtml(c.note)}</div>` : ''}
       </div>
@@ -9721,20 +10043,20 @@ function h2SecCobertura(D) {
     const rows = h2CovSorted(D).map(c => {
       const eff = h2EffTier(D, c);
       return `<tr>
-      <td style="text-align:center"><input type="checkbox" class="h2-check" data-h2check="cov_${c.t}"${D['cov_' + c.t] ? ' checked' : ''}></td>
-      <td style="text-align:center"><input type="checkbox" class="h2-check" data-h2check="cov3_${c.t}"${D['cov3_' + c.t] ? ' checked' : ''}></td>
+      <td style="text-align:center">${chk(q1, c)}</td>
+      <td style="text-align:center">${chk(q2, c)}</td>
       <td class="h2-ticker">${c.t}</td>
       <td><span class="h2-badge" style="${h2Badge(h2TierTok(eff))}" title="Tier de ${mes}">T${eff}</span></td>
       <td class="mono">${escapeHtml(c.sub)}</td>
-      <td class="mono">${escapeHtml(c.earn)}</td>
+      <td class="mono">${escapeHtml(h2EarnDate(c.t, qCur) || '—')}</td>
       <td>${stSel(c)}</td>
       <td style="min-width:220px"><input class="h2-atual h2-nota-in" data-h2key="covnota_${c.t}" value="${escapeHtml(String(notaVal(c)))}" placeholder="tese…"></td>
     </tr>`;
     }).join('');
     const cols = [
-      { key: '2t', label: '2T26' }, { key: '3t', label: '3T26' }, { key: 'name', label: 'Name' },
+      { key: 'q1', label: q1 }, { key: 'q2', label: q2 }, { key: 'name', label: 'Name' },
       { key: 'tier', label: 'Tier (' + mes + ')' }, { key: 'sub', label: 'Subsetor' },
-      { key: 'earn', label: 'Earn 2T26' }, { key: 'status', label: 'Status' }, { key: 'tese', label: 'Tese' },
+      { key: 'earn', label: 'Earn ' + qCur }, { key: 'status', label: 'Status' }, { key: 'tese', label: 'Tese' },
     ];
     const head = cols.map(col => {
       const on = h2CovSortKey === col.key;
@@ -9746,7 +10068,7 @@ function h2SecCobertura(D) {
   return `<div class="h2-sec">
     <div class="h2-eyebrow">02 · universo de cobertura</div>
     <h1 class="h2-h1">Cobertura — Utilities & Infra</h1>
-    <p class="h2-lead">Tier = prioridade do mês corrente (<b style="color:var(--text-muted)">${mes}</b>, puxado da "Evolução de tiers"). Marque <b style="color:var(--text-muted)">2T26/3T26</b> conforme concluir cada modelo — o Scorecard acompanha a temporada em curso. Status e tese são editáveis. <span style="color:var(--warn)">★</span> = do-zero prioritário.</p>
+    <p class="h2-lead">Tier = prioridade do mês corrente (<b style="color:var(--text-muted)">${mes}</b>, puxado da "Evolução de tiers"). Marque <b style="color:var(--text-muted)">${q1}/${q2}</b> conforme concluir cada modelo — o Scorecard acompanha a temporada em curso. Status e tese são editáveis. <span style="color:var(--warn)">★</span> = do-zero prioritário.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
       <span class="h2-badge" style="${h2Badge(h2TierTok(1))}">${t1.length} Tier 1</span>
       <span class="h2-badge" style="${h2Badge(h2TierTok(2))}">${t2.length} Tier 2</span>
@@ -9776,32 +10098,33 @@ function bindH2Cobertura(c) {
 
 // -- Seção 05 · Scorecard mensal --
 function h2ScCov(D) {
-  const q = h2CurQuarter(); // temporada em curso: Jul–Set cobra 2T26, Out–Dez cobra 3T26
+  const q = h2CurQuarter(); // temporada em curso do semestre vigente
   const rows = [1, 2, 3].map(t => { const list = H2_COV_DEFS.filter(c => h2EffTier(D, c) === t); const upd = list.filter(c => D[h2CovKey(q, c.t)]).length; return { t, upd, total: list.length, pct: list.length ? Math.round(100 * upd / list.length) : 0 }; });
   const totUpd = rows.reduce((s, r) => s + r.upd, 0), totAll = H2_COV_DEFS.length;
   return { q, rows, total: { upd: totUpd, total: totAll, pct: totAll ? Math.round(100 * totUpd / totAll) : 0 } };
 }
-function h2ParesTotal(D) { return H2_MONTHS.reduce((acc, m) => { const v = h2Num(D['par_' + m + '_n']); return acc + (v || 0); }, 0); }
+function h2ParesTotal(D) { return h2Months().reduce((acc, m) => { const v = h2Num(D['par_' + m.id + '_n']); return acc + (v || 0); }, 0); }
 function h2SecScorecard(D) {
-  const scHead = `<tr><th style="position:sticky;left:0;background:var(--card)">Dimensão</th>${H2_MONTHS.map(m => `<th style="text-align:center">${m}</th>`).join('')}</tr>`;
+  const scHead = `<tr><th style="position:sticky;left:0;background:var(--card)">Dimensão</th>${h2Months().map(m => `<th style="text-align:center">${m.label}</th>`).join('')}</tr>`;
   const scRows = H2_SC_DEFS.map((d, i) => {
-    const cells = H2_MONTHS.map(m => { const id = 'var_' + i + '_' + m; const v = D[id] || ''; const tok = h2VarTok(v); return `<td style="padding:5px 4px;min-width:46px"><button class="h2-cyc" data-h2cyc="${id}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${v || '·'}</button></td>`; }).join('');
+    const cells = h2Months().map(m => { const id = 'var_' + i + '_' + m.id; const v = D[id] || ''; const tok = h2VarTok(v); return `<td style="padding:5px 4px;min-width:46px"><button class="h2-cyc" data-h2cyc="${id}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${v || '·'}</button></td>`; }).join('');
     return `<tr><td style="position:sticky;left:0;background:var(--card)"><div style="font-weight:600">${escapeHtml(d.dim)}</div><div class="h2-note" style="font-style:italic;max-width:180px">${escapeHtml(d.metric)}</div></td>${cells}</tr>`;
   }).join('');
-  const kpc = H2_MONTHS.map(m => `<div class="h2-card">
-    <div class="h2-card-h">${m}</div>
-    <label class="h2-flabel" style="color:var(--danger)">Matar</label><textarea class="h2-ta" data-h2key="kpc_${m}_k" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m + '_k'] || '')}</textarea>
-    <label class="h2-flabel" style="color:var(--warn)">Pausar</label><textarea class="h2-ta" data-h2key="kpc_${m}_p" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m + '_p'] || '')}</textarea>
-    <label class="h2-flabel" style="color:var(--success)">Continuar</label><textarea class="h2-ta" data-h2key="kpc_${m}_c" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m + '_c'] || '')}</textarea>
+  const kpc = h2Months().map(m => `<div class="h2-card">
+    <div class="h2-card-h">${m.label}</div>
+    <label class="h2-flabel" style="color:var(--danger)">Matar</label><textarea class="h2-ta" data-h2key="kpc_${m.id}_k" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m.id + '_k'] || '')}</textarea>
+    <label class="h2-flabel" style="color:var(--warn)">Pausar</label><textarea class="h2-ta" data-h2key="kpc_${m.id}_p" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m.id + '_p'] || '')}</textarea>
+    <label class="h2-flabel" style="color:var(--success)">Continuar</label><textarea class="h2-ta" data-h2key="kpc_${m.id}_c" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m.id + '_c'] || '')}</textarea>
   </div>`).join('');
   const sc = h2ScCov(D);
   const covRows = sc.rows.map(r => `<tr><td><span class="h2-badge" style="${h2Badge(h2TierTok(r.t))}">Tier ${r.t}</span></td><td class="mono" style="text-align:center">${r.upd}</td><td class="mono" style="text-align:center">${r.total}</td><td class="mono" style="text-align:right;color:${r.pct >= 67 ? 'var(--success)' : r.pct >= 34 ? 'var(--warn)' : 'var(--danger)'}">${r.pct}%</td></tr>`).join('');
   const covTotal = `<tr><td style="font-weight:600">Total</td><td class="mono" style="text-align:center">${sc.total.upd}</td><td class="mono" style="text-align:center">${sc.total.total}</td><td class="mono" style="text-align:right;font-weight:600">${sc.total.pct}%</td></tr>`;
-  const paresRows = H2_MONTHS.map((m, i) => `<tr>
-    <td style="font-weight:600">${m}</td>
-    <td class="mono" style="text-align:center;color:var(--text-subtle)">${H2_PARES_META[i]}</td>
-    <td style="width:70px"><input class="h2-atual" data-h2key="par_${m}_n" data-h2partot="1" inputmode="numeric" value="${escapeHtml(D['par_' + m + '_n'] || '')}" placeholder="0"></td>
-    <td><input class="h2-atual" data-h2key="par_${m}_c" style="text-align:left" value="${escapeHtml(D['par_' + m + '_c'] || '')}" placeholder="comentário…"></td>
+  // Meta mensal de pares é do DONO (editável): a meta fixa de 2026 (0/0/9/9/9/9) saiu na limpeza
+  const paresRows = h2Months().map(m => `<tr>
+    <td style="font-weight:600">${m.label}</td>
+    <td style="width:70px"><input class="h2-atual" data-h2key="par_${m.id}_meta" inputmode="numeric" value="${escapeHtml(D['par_' + m.id + '_meta'] || '')}" placeholder="—"></td>
+    <td style="width:70px"><input class="h2-atual" data-h2key="par_${m.id}_n" data-h2partot="1" inputmode="numeric" value="${escapeHtml(D['par_' + m.id + '_n'] || '')}" placeholder="0"></td>
+    <td><input class="h2-atual" data-h2key="par_${m.id}_c" style="text-align:left" value="${escapeHtml(D['par_' + m.id + '_c'] || '')}" placeholder="comentário…"></td>
   </tr>`).join('');
   return `<div class="h2-sec">
     <div class="h2-eyebrow">04 · o ritmo mês a mês</div>
@@ -9812,7 +10135,7 @@ function h2SecScorecard(D) {
     ${kpc}
     <div class="h2-eyebrow" style="margin:24px 0 0">Cobertura atualizada por tier — temporada ${sc.q}</div>
     <div class="h2-table-wrap"><table class="h2-table" style="min-width:360px"><thead><tr><th>Tier</th><th style="text-align:center">Atualiz.</th><th style="text-align:center">Total</th><th style="text-align:right">%</th></tr></thead><tbody>${covRows}${covTotal}</tbody></table></div>
-    <div class="h2-eyebrow" style="margin:24px 0 0">Pares long/short — <span id="h2ParesTot" style="color:var(--accent)">${h2ParesTotal(D)}</span> montados no H2</div>
+    <div class="h2-eyebrow" style="margin:24px 0 0">Pares long/short — <span id="h2ParesTot" style="color:var(--accent)">${h2ParesTotal(D)}</span> montados no semestre</div>
     <div class="h2-table-wrap"><table class="h2-table" style="min-width:440px"><thead><tr><th>Mês</th><th style="text-align:center">Meta</th><th>Montados</th><th>Comentário</th></tr></thead><tbody>${paresRows}</tbody></table></div>
   </div>`;
 }
@@ -9832,16 +10155,19 @@ function bindH2Scorecard(c) {
 const H2_MONTH_NUM = { jan: '01', fev: '02', mar: '03', abr: '04', mai: '05', jun: '06', jul: '07', ago: '08', set: '09', out: '10', nov: '11', dez: '12' };
 // Todas as datas do texto; usamos a PRIMEIRA (início da janela). Antes o regex pegava só
 // um match e, em "11–21/ago" (o '–' quebra o dia solto), caía no 21 (fim da janela).
-function h2RegDateKeys(txt) {
+// Ano: o explícito no texto ("26/mar/2027") ou, na falta, o do semestre vigente — era
+// '2026-' fixo, o que jogaria os eventos de 2027 no ano passado.
+function h2RegDateKeys(txt, defYear) {
   const out = [];
   const s = String(txt).toLowerCase();
-  // dia(s) seguido de mês: captura "11", "02 e 04", ou o dia colado no mês
-  const re = /(\d{1,2})(?:\s*(?:e|,|–|-|a|até)\s*(\d{1,2}))?\s*\/?\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/g;
+  const yDef = String(defYear || h2Sem().year);
+  // dia(s) seguido de mês: captura "11", "02 e 04", ou o dia colado no mês; ano opcional
+  const re = /(\d{1,2})(?:\s*(?:e|,|–|-|a|até)\s*(\d{1,2}))?\s*\/?\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)(?:\s*\/\s*(\d{4}))?/g;
   let m;
   while ((m = re.exec(s))) {
-    const mo = H2_MONTH_NUM[m[3]];
-    out.push('2026-' + mo + '-' + m[1].padStart(2, '0'));
-    if (m[2]) out.push('2026-' + mo + '-' + m[2].padStart(2, '0')); // 2º dia de "02 e 04/dez"
+    const mo = H2_MONTH_NUM[m[3]], y = m[4] || yDef;
+    out.push(y + '-' + mo + '-' + m[1].padStart(2, '0'));
+    if (m[2]) out.push(y + '-' + mo + '-' + m[2].padStart(2, '0')); // 2º dia de "02 e 04/dez"
   }
   return out;
 }
@@ -9849,17 +10175,19 @@ function h2RegDateKey(txt) { const k = h2RegDateKeys(txt); return k.length ? k[0
 function h2AddRegToCalendar() {
   if (typeof loadEvents !== 'function') return 0;
   const ev = loadEvents();
+  const S = h2Sem();
   let added = 0;
-  H2_REG_EVENTS.forEach((r, i) => {
+  h2RegEvents().forEach((r, i) => {
     // Um evento por data do texto (ex.: "02 e 04/dez" gera dois) — antes só o último match virava evento
-    const dks = [...new Set(h2RegDateKeys(r.data))];
+    const dks = [...new Set(h2RegDateKeys(r.data, S.year))];
     dks.forEach((dk, j) => {
-      const id = 'h2reg-' + i + (j > 0 ? '-' + j : '');
+      // id carrega o semestre: 'h2reg-0' de 2026 e o de 2027 seriam o MESMO id em datas diferentes
+      const id = 'h2reg-' + S.id + '-' + i + (j > 0 ? '-' + j : '');
       if (!ev[dk]) ev[dk] = [];
       if (!ev[dk].some(e => e.id === id)) { ev[dk].push({ id, text: '' + r.ev, done: false }); added++; }
     });
   });
-  saveEvents(ev);
+  if (added) saveEvents(ev);
   return added;
 }
 function bindH2Reg(c) {
@@ -9904,6 +10232,11 @@ function checkDayRollover() {
   try { if (typeof renderHistory === 'function') renderHistory(); } catch {}
   try { if (typeof updateDisplay === 'function') updateDisplay(); } catch {}
   try { if (typeof renderPlano === 'function') renderPlano(); } catch {}
+  // metas do mês, burndown e o "hoje" do calendário/agenda também envelhecem à meia-noite
+  try { if (typeof renderGoals === 'function') renderGoals(); } catch {}
+  try { if (typeof renderBurndown === 'function') renderBurndown(); } catch {}
+  try { if (typeof renderCalendar === 'function') renderCalendar(); } catch {}
+  try { if (typeof renderAgenda === 'function') renderAgenda(); } catch {}
   return true;
 }
 setInterval(checkDayRollover, 60000); // pega a meia-noite e também o acordar do PC

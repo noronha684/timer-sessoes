@@ -332,8 +332,11 @@ async function apiSuggestWeek(request, env, uid) {
 
   // Caps em TODOS os campos (não só w.w) — evita inflar o prompt e a conta da API.
   const cap = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').slice(0, n);
+  const isoDay = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
   const plano = weeks.map(w =>
-    `Semana ${cap(w.n, 6)} (${cap(w.d, 40)})${w.done ? ' [JÁ CONCLUÍDA]' : ''} — tipo: ${cap(w.t, 30)}. ${cap(w.w, 400)}`
+    // datas ISO (com ANO) quando o cliente manda: o rótulo "04/jan–08/jan" sozinho deixava a
+    // IA adivinhar o ano contra um "hoje" de dezembro
+    `Semana ${cap(w.n, 6)} (${isoDay(w.s) && isoDay(w.e) ? w.s + ' a ' + w.e : cap(w.d, 40)})${w.done ? ' [JÁ CONCLUÍDA]' : ''} — tipo: ${cap(w.t, 30)}. ${cap(w.w, 400)}`
   ).join('\n');
 
   const system = 'Você aloca tarefas no plano semanal do semestre de um analista de equities (setor elétrico/saneamento, Brasil). Regras: semanas de tipo Balanços são capacidade comprometida — só recebem tarefas urgentes ligadas a resultados; nunca sugira semana já concluída ou anterior a hoje; case o tema da tarefa com o foco da semana (empresa nova, análise, deep work, cadência); prazos explícitos na tarefa têm prioridade; na dúvida entre duas semanas, escolha a menos carregada.'

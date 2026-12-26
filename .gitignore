@@ -20,3 +20,5 @@ android-twa/keystore-info.txt
 
 # Harness de smoke — fixture é gerado a cada run
 tests/fixture.html
+# Laboratório (tests/lab.js) — fixtures temporários
+tests/.lab/

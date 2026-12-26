@@ -3834,9 +3834,10 @@ function persistTimerState() {
 startBtn.addEventListener('click', () => {
   // Sem guarda, um 2º clique (duplo tap) sobrescrevia intervalId sem clearInterval
   // → interval órfão que ignorava a pausa (raiz do "não pausa")
+  const viaPlay = !!window._dpPlayTag; window._dpPlayTag = false;
   if (state.running) return;
-  // etiqueta escolhida em "Em quê?" (o ▶ do plano já chega com a subcategoria posta)
-  if (!state.subcategory && typeof h2PickedTag === 'function') {
+  // etiqueta escolhida em "Em quê?" (só o ▶ do plano tem precedência sobre ela)
+  if (!viaPlay && typeof h2PickedTag === 'function') {
     try { const tg = h2PickedTag(); if (tg) state.subcategory = tg; } catch {}
   }
   ensureAudio();
@@ -3948,6 +3949,7 @@ function finishSession(completed, opts = {}) {
   updatePipMediaState();
   // Etiqueta de entrega (play no plano) vale só pra sessão que acabou — volta pra seleção
   state.subcategory = loadSelectedSubcategory();
+  updateCategoryLabel();
   renderToday();
   if (typeof checkNewRecords === 'function') checkNewRecords();
   if (typeof renderGoals === 'function') renderGoals();
@@ -5283,6 +5285,7 @@ async function refreshWhoami() {
     if (localStorage.getItem('timerIsOwner') !== now) {
       try { localStorage.setItem('timerIsOwner', now); } catch {}
       if (typeof h2ApplyPlanConfig === 'function') h2ApplyPlanConfig();
+      if (typeof renderTagPick === 'function') { try { renderTagPick(); } catch {} }
       const st = document.querySelector('[data-panel="semestre"]');
       if (st) st.style.display = j.owner ? '' : 'none';
       const pp = document.querySelector('#plano-panel');
@@ -5648,6 +5651,8 @@ function applyServerSnapshot(snap) {
       const Dp = loadH2();
       if (!Dp.planStart) { Dp.planStart = h2ThisMonday(); saveH2(Dp); h2ApplyPlanConfig(); }
     }
+    if (typeof renderTagPick === 'function') { try { renderTagPick(); } catch {} } // plano pode ter mudado por baixo do seletor
+    if (typeof renderParei === 'function') { try { renderParei(); } catch {} }
     if (typeof checkNewRecords === 'function') checkNewRecords(true); // base dos recordes acompanha o history mesclado
     if (typeof renderPlano === 'function' && active('#plano-panel') && !isEditingField()) renderPlano();
     // #12: painéis de calendário/agenda/sono também refletem o pull quando abertos
@@ -8060,7 +8065,7 @@ function h2DayPlanEntries(opts) {
   const firsts = h2WkFirstWeeks();
   const def = h2WeekDefaultDay(x);
   const todayK = dateKey(new Date());
-  const out = { today: [], pool: [], late: [], n: x.n, def, todayK, inWindow: todayK >= x.s && todayK <= (wknd ? h2AddDays(x.s, 6) : x.e) };
+  const out = { today: [], pool: [], late: [], ahead: [], n: x.n, def, todayK, inWindow: todayK >= x.s && todayK <= (wknd ? h2AddDays(x.s, 6) : x.e) };
   const add = (slug, text, done) => {
     // dia escolhido só vale dentro da própria semana (mesma regra do h2PlanCalEntries) —
     // senão o item sumia do "hoje" E do pool enquanto o calendário o mostrava
@@ -8072,6 +8077,7 @@ function h2DayPlanEntries(opts) {
     // dia explícito que JÁ PASSOU e segue aberto: atrasado (antes sumia do card e só
     // aparecia no calendário — num plano com bloco por dia, o atraso ficava invisível)
     else if (exp && exp < todayK && !done) out.late.push({ slug, text, done, n: x.n });
+    else if (exp && exp > todayK && !done) out.ahead.push({ slug, text, done, n: x.n }); // só o seletor de etiqueta usa
     // com dia explícito num dia FUTURO: agendado — mora no calendário
   };
   const raw = D['wkw_' + x.n] != null ? D['wkw_' + x.n] : x.w;
@@ -8139,8 +8145,8 @@ function renderDayPlan() {
     if (act === 'play') {
       if (state.running) { alert('Já existe uma sessão em andamento.'); return; }
       const txtEl = btn.closest('[data-dpslug]').querySelector('.dp-text');
-      const txt = txtEl ? txtEl.textContent.trim().slice(0, 80) : '';
-      if (txt) state.subcategory = txt;
+      const txt = txtEl ? txtEl.textContent.trim().slice(0, 80).trim() : '';
+      if (txt) { state.subcategory = txt; window._dpPlayTag = true; }
       const tb = document.querySelector('.tab[data-panel="timer"]');
       if (tb) tb.click();
       startBtn.click();
@@ -8175,13 +8181,14 @@ function h2TagOptions() {
   const seen = new Set(), out = [];
   const push = (e, grp) => {
     if (e.done) return;
-    const sp = h2TopicSplit(e.text), tag = sp.txt.trim().slice(0, 80);
+    const sp = h2TopicSplit(e.text), tag = h2TopicTag(e.text);
     if (!tag || seen.has(tag)) return;
     seen.add(tag); out.push({ tag, grp, est: sp.est });
   };
   E.today.forEach(e => push(e, 'Hoje'));
   (E.late || []).forEach(e => push(e, 'Atrasados'));
   E.pool.forEach(e => push(e, 'Semana'));
+  (E.ahead || []).forEach(e => push(e, 'Semana'));
   return out;
 }
 function h2PickedTag() {
@@ -8210,6 +8217,7 @@ document.addEventListener('change', (ev) => {
   if (ev.target && ev.target.id === 'tagPick') {
     try { localStorage.setItem('timerTagPick', ev.target.value || ''); } catch {}
     ev.target.blur();
+    renderTagPick(); // valida a escolha contra o plano de agora (opção velha volta pra "sem etiqueta" na frente do usuário)
   }
 });
 
@@ -8251,6 +8259,9 @@ function saveParei(raw) {
 document.addEventListener('change', (ev) => {
   if (ev.target && ev.target.id === 'pareiIn') { try { saveParei(ev.target.value); renderParei(); } catch {} }
 });
+
+// re-render pulado enquanto a lista estava aberta é refeito quando ela fecha
+document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'tagPick') setTimeout(renderTagPick, 0); });
 
 function renderTasks() {
   const card = $('#tasksCard');
@@ -9043,7 +9054,7 @@ function h2TopicSplit(t) {
   return { txt: s.slice(0, m.index), est: Math.min(999, parseFloat(m[1].replace(',', '.')) || 0), suf: m[0] };
 }
 // Etiqueta da sessão = texto do tópico sem a estimativa (mesmo corte de 80 do ▶ do plano)
-function h2TopicTag(t) { return h2TopicSplit(t).txt.trim().slice(0, 80); }
+function h2TopicTag(t) { return h2TopicSplit(t).txt.trim().slice(0, 80).trim(); }
 function h2FmtH(h) { return String(Math.round(h * 10) / 10).replace('.', ',') + 'h'; }
 // Horas REAIS por etiqueta (subcategoria da sessão). Memo pela string crua do storage:
 // o plano chama isto uma vez por semana da tabela.
@@ -9056,7 +9067,7 @@ function h2TagHours() {
   let S = {};
   try { S = JSON.parse(raw || '{}') || {}; } catch {}
   for (const dk in S) for (const s of (Array.isArray(S[dk]) ? S[dk] : [])) {
-    if (s && s.subcategory) out[s.subcategory] = (out[s.subcategory] || 0) + (Number(s.durationMs) || 0);
+    if (s && s.subcategory) { const k = String(s.subcategory).trim(); out[k] = (out[k] || 0) + (Number(s.durationMs) || 0); }
   }
   _h2TagRaw = raw; _h2TagMap = out;
   return out;
@@ -9068,17 +9079,24 @@ function h2EstRows() {
   for (const x of H2_WEEKPLAN) {
     const raw = D['wkw_' + x.n] != null ? D['wkw_' + x.n] : x.w;
     for (const t of h2WkTopics(raw)) {
-      const sp = h2TopicSplit(t), tag = sp.txt.trim().slice(0, 80);
+      const sp = h2TopicSplit(t), tag = h2TopicTag(t);
       rows.push({ n: x.n, tag, est: sp.est, real: (real[tag] || 0) / 3600000, done: !!D[h2TopicKey(x.n, t)], rec: false });
     }
     for (const it of h2WkItemsArr(D)) {
       if (!(it.text || '').trim() || !h2ItemAppliesTo(it, x.n, firsts)) continue;
-      const sp = h2TopicSplit(it.text), tag = sp.txt.trim().slice(0, 80), rec = it.rec !== 'one';
+      const sp = h2TopicSplit(it.text), tag = h2TopicTag(it.text), rec = it.rec !== 'one';
       rows.push({ n: x.n, tag, est: sp.est, real: rec ? 0 : (real[tag] || 0) / 3600000, done: !!D['wkit_' + it.id + '_' + x.n], rec });
     }
   }
+  // Etiqueta repetida (mesmo texto em 2+ linhas do plano): a soma das sessões é UMA só, então
+  // creditar o total a cada linha inflava o fator e o "feito" de semanas futuras. Vale a
+  // mesma regra do item recorrente: fora do fator, do feito e do "total X de ~Y".
+  const cnt = {};
+  for (const r of rows) cnt[r.tag] = (cnt[r.tag] || 0) + 1;
+  for (const r of rows) if (cnt[r.tag] > 1) { r.rec = true; r.real = 0; }
   return rows;
 }
+function h2DupTags() { return new Set(h2EstRows().filter(r => r.rec).map(r => r.tag)); }
 // Fator pessoal = real ÷ estimado nos tópicos CONCLUÍDOS com os dois números. Só com 3+
 // (menos que isso é ruído). null = ainda sem dado.
 function h2EstFactor(rows) {
@@ -9124,7 +9142,8 @@ function h2PlanLoadSumHtml(rows, fac, ritmo) {
   const estTot = rows.reduce((a, r) => a + r.est, 0);
   if (!(estTot > 0)) return `<div class="h2-note" style="margin:14px 0 0">Estimativa de horas: termine a linha do tópico com <b>~3h</b> (ou ~2,5h). A semana passa a mostrar a carga contra a sua meta e o seu ritmo, e a sessão etiquetada no tópico mede o tempo real.</div>`;
   const f = fac ? fac.f : 1;
-  const falta = rows.reduce((a, r) => a + ((r.done || !(r.est > 0)) ? 0 : Math.max(0, r.est * f - r.real)), 0);
+  const Dw = loadH2();
+  const falta = rows.reduce((a, r) => a + ((r.done || Dw['wk_' + r.n] || !(r.est > 0)) ? 0 : Math.max(0, r.est * f - r.real)), 0);
   const hoje = dateKey(new Date());
   const semRest = H2_WEEKPLAN.filter(x => h2AddDays(x.s, 6) >= hoje).length;
   const precisa = ritmo ? Math.ceil(falta / ritmo) : null;
@@ -9134,7 +9153,8 @@ function h2PlanLoadSumHtml(rows, fac, ritmo) {
 // Chip do "Plano de hoje": real de ~estimado
 function h2DpEstHtml(text) {
   const sp = h2TopicSplit(text);
-  const real = h2TagHours()[sp.txt.trim().slice(0, 80)] || 0;
+  let dupT = false; try { dupT = h2DupTags().has(h2TopicTag(text)); } catch {}
+  const real = dupT ? 0 : (h2TagHours()[h2TopicTag(text)] || 0);
   if (!sp.est && !real) return '';
   const over = sp.est > 0 && real > sp.est * 3600000;
   return `<span class="dp-est${over ? ' over' : ''}">${real ? formatDuration(real) : ''}${real && sp.est ? ' de ' : ''}${sp.est ? '~' + h2FmtH(sp.est) : ''}</span>`;
@@ -9150,19 +9170,21 @@ function h2WkTopicsHtml(raw, n) {
   const D = loadH2();
   const anchor = D['wkanchor_' + n] || ''; // entrega-âncora da semana (texto do tópico)
   const realMap = h2TagHours();
+  let dupTags = new Set(); try { dupTags = h2DupTags(); } catch {}
   // O 1º <span> guarda o texto CRU (os handlers de âncora/arrasto leem o textContent dele):
   // a estimativa vira um <i> dentro dele e o tempo real entra por ::before (fora do texto)
   const tpSpan = (t) => {
     const sp = h2TopicSplit(t);
     if (!sp.est) return `<span>${escapeHtml(t)}</span>`;
-    const rl = realMap[sp.txt.trim().slice(0, 80)] || 0;
+    const tg = h2TopicTag(t);
+    const rl = dupTags.has(tg) ? 0 : (realMap[tg] || 0);
     return `<span>${escapeHtml(sp.txt)}<i class="wk-est${rl > sp.est * 3600000 ? ' over' : ''}"${rl > 0 ? ` data-real="${escapeHtml(formatDuration(rl))} de "` : ''}>${escapeHtml(sp.suf)}</i></span>`;
   };
   const inner = tp.length
     ? tp.map(t => {
         const k = h2TopicKey(n, t);
         const done = !!D[k];
-        const isA = anchor && anchor === t;
+        const isA = anchor && h2TopicSplit(anchor).txt === h2TopicSplit(t).txt;
         return `<div class="wk-topic${done ? ' done' : ''}${isA ? ' anchor' : ''}" data-tpk="${k}">
           <span class="wk-drag" title="Arrastar pra outra semana">⠿</span>
           <input type="checkbox" class="h2-check wk-topic-check"${done ? ' checked' : ''} title="Concluir tópico">
@@ -9191,7 +9213,7 @@ function h2MoveTopic(n1, text, n2) {
   D['wkw_' + n2] = tp2.join('\n');
   const k1 = h2TopicKey(n1, t);
   if (D[k1]) D[h2TopicKey(n2, t)] = true;
-  delete D[k1];
+  if (!tp1.some(o => h2TopicKey(n1, o) === k1)) delete D[k1];
   saveH2(D);
   return true;
 }
@@ -9258,6 +9280,14 @@ function h2MoveItem(id, n1, n2) {
   saveH2(D);
   return true;
 }
+// Edição no lugar (texto do tópico, feito do tópico, feito da semana) não re-renderiza a
+// seção: a linha de carga e o resumo são refeitos aqui, só leitura.
+function h2RefreshLoad(c) {
+  let rows, fac, rit;
+  try { rows = h2EstRows(); fac = h2EstFactor(rows); rit = h2Ritmo(); } catch { return; }
+  c.querySelectorAll('[data-wkload]').forEach(el => { const x = H2_WEEKPLAN.find(w => String(w.n) === el.dataset.wkload); if (x) el.innerHTML = h2WeekLoadHtml(x, rows, fac, rit); });
+  const s = c.querySelector('#h2LoadSum'); if (s) s.innerHTML = h2PlanLoadSumHtml(rows, fac, rit);
+}
 function h2SecPlano(D) {
   const today = dateKey(new Date());
   const done = H2_WEEKPLAN.filter(x => D['wk_' + x.n]).length;
@@ -9300,7 +9330,7 @@ function h2SecPlano(D) {
     return `<tr data-h2wk="${x.n}" style="${rowStyle}">
       <td class="mono" style="text-align:center;color:var(--text);font-weight:600">${x.n}</td>
       <td style="white-space:nowrap"><input class="h2-ta" data-h2key="wkd_${x.n}" value="${escapeHtml(d)}" style="min-height:0;padding:7px 9px;width:112px;font:600 11.5px var(--h2-mono)">${isNow ? '<div style="margin-top:5px"><span class="h2-badge" style="' + h2Badge(H2_TOK.purple) + '">agora</span></div>' : ''}</td>
-      <td style="min-width:280px">${h2WkTopicsHtml(w, x.n)}${itemsHtml}${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}<label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
+      <td style="min-width:280px">${h2WkTopicsHtml(w, x.n)}${itemsHtml}<div data-wkload="${x.n}">${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}</div><label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
         ? `<div class="wk-ai-note">${escapeHtml(D['wknote_' + x.n])} <button type="button" class="wk-note-btn" data-wknote="${x.n}" title="Reescrever a nota">↻</button></div>`
         : (isDone ? `<div style="margin-top:6px"><button type="button" class="wk-note-btn" data-wknote="${x.n}">✎ nota da semana</button></div>` : '')}</td>
       <td style="white-space:nowrap"><button data-h2wkt="${x.n}" title="Clique para trocar o tipo" style="${h2Badge(tok)};cursor:pointer;font-family:inherit">${escapeHtml(t)}</button></td>
@@ -9343,7 +9373,7 @@ function h2SecPlano(D) {
       <div class="h2-note" style="margin-top:6px">O conteúdo escrito fica preso à NUMERAÇÃO da semana (semana 3 continua semana 3 se o início mudar).</div>
     </div>
     ${itemsCard}
-    ${h2PlanLoadSumHtml(estRows, estFac, estRitmo)}
+    <div id="h2LoadSum">${h2PlanLoadSumHtml(estRows, estFac, estRitmo)}</div>
     <div class="h2-ticker" id="h2PlanProgress" style="margin:14px 0 4px">${done} de ${total} semanas concluídas</div>
     <div class="h2-table-wrap"><table class="h2-table"><thead><tr>
       <th style="text-align:center">Sem.</th><th>Datas</th><th>O que fazer nesta semana</th><th>Tipo</th><th style="text-align:center">Feito</th>
@@ -9612,6 +9642,7 @@ function bindH2Plano(c) {
       }
     }
     const D = loadH2(); D[el.dataset.h2check] = el.checked; saveH2(D);
+    h2RefreshLoad(c);
     if (/^wk_\d+$/.test(el.dataset.h2check)) {
       // Feito da semana: esmaece a linha, sincroniza o checkbox-gêmeo (coluna + espelho
       // inline do celular) e atualiza o contador
@@ -9661,7 +9692,7 @@ function bindH2Plano(c) {
       const nA = el.dataset.h2wked;
       if (txt) {
         const Da = loadH2();
-        if (Da['wkanchor_' + nA] === txt) delete Da['wkanchor_' + nA];
+        if (Da['wkanchor_' + nA] && h2TopicSplit(Da['wkanchor_' + nA]).txt === h2TopicSplit(txt).txt) delete Da['wkanchor_' + nA];
         else Da['wkanchor_' + nA] = txt;
         saveH2(Da);
         refreshWeekPlanSafe();
@@ -9676,6 +9707,7 @@ function bindH2Plano(c) {
       if (k) {
         const Dt = loadH2(); Dt[k] = cb.checked; if (!cb.checked) delete Dt[k]; saveH2(Dt);
         row.classList.toggle('done', cb.checked);
+        h2RefreshLoad(c);
         if (typeof renderExecStrip === 'function') renderExecStrip(); // âncora pode ter fechado
       }
       return;
@@ -9709,6 +9741,7 @@ function bindH2Plano(c) {
         const node = tmp.firstElementChild;
         ta.replaceWith(node);
         attachTopicsEditor(node);
+        h2RefreshLoad(c);
       };
       const t = setTimeout(doSwap, 250); // fallback: blur sem clique (Tab, troca de janela)
       document.addEventListener('click', () => { clearTimeout(t); doSwap(); }, { once: true });

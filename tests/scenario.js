@@ -629,6 +629,58 @@
                 t('resumo da semana: semana do plano, tópicos, âncora, balanços e próxima semana', /S7 do plano/.test(txtW) && /Plano: 1 de 2 tópicos feitos · estimado ~6h/.test(txtW) && /Âncora: Fechar SBSP3 \(feita\)/.test(txtW) && /Balanços: no prazo 1 de 3, fora 1/.test(txtW) && /Próxima semana: Prévia ENGI11/.test(txtW));
                 renderWeekReview();
                 t('resumo da semana: botão de copiar na revisão', !!$('#wrCopy'));
+                // ===== v175: correções da revisão independente da v173 =====
+                t('etiqueta: corte em 80 nunca termina em espaço (o servidor apara)', h2TopicTag('A'.repeat(79) + ' resto do texto ~2h') === 'A'.repeat(79));
+                at('2027-01-06T10:00:00'); // quarta da semana 1
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, wkw_1: 'CFA leitura ~4h\nUnico A ~2h', wkw_2: 'CFA leitura ~4h', wkw_3: 'CFA leitura ~4h' }));
+                h2ApplyPlanConfig();
+                localStorage.setItem('timerSessions', JSON.stringify({ '2027-01-05': [
+                  { category: 'Trabalho', durationMs: 12 * 3600000, subcategory: 'CFA leitura', at: new Date('2027-01-05T15:00:00').getTime() },
+                  { category: 'Trabalho', durationMs: 2 * 3600000, subcategory: 'Unico A', at: new Date('2027-01-05T18:00:00').getTime() }] }));
+                const rowsD = h2EstRows();
+                t('estimativa: texto repetido em várias semanas não multiplica o real', rowsD.filter(r => r.tag === 'CFA leitura').length === 3 && rowsD.filter(r => r.tag === 'CFA leitura').every(r => r.rec && r.real === 0) && rowsD.find(r => r.tag === 'Unico A').real === 2 && h2DupTags().has('CFA leitura') && !h2DupTags().has('Unico A'));
+                const boxL = document.createElement('div');
+                boxL.innerHTML = h2SecPlano(loadH2());
+                const cargaAntes = boxL.querySelector('[data-wkload="1"]').textContent;
+                const Dl = loadH2(); Dl.wkw_1 = 'CFA leitura ~4h\nUnico A ~20h'; localStorage.setItem('timerH2Plan', JSON.stringify(Dl));
+                h2RefreshLoad(boxL);
+                t('plano semanal: carga e resumo acompanham a edição no lugar', /estimado 6h/.test(cargaAntes) && /estimado 24h/.test(boxL.querySelector('[data-wkload="1"]').textContent) && /Plano: 32h estimadas/.test(boxL.querySelector('#h2LoadSum').textContent));
+                const Df = loadH2(); Df.wk_2 = true; Df.wk_3 = true; localStorage.setItem('timerH2Plan', JSON.stringify(Df));
+                t('plano semanal: semana fechada pelo "feito da semana" sai do que falta', /falta 22h/.test(h2PlanLoadSumHtml(h2EstRows(), null, 10)));
+                // dois tópicos que só diferem na estimativa dividem a chave: mover um não apaga o feito do outro
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, wkw_1: 'Modelo ORVR ~4h\nModelo ORVR ~3h' }));
+                h2ApplyPlanConfig();
+                const Dm = loadH2(); Dm[h2TopicKey(1, 'Modelo ORVR ~4h')] = true; localStorage.setItem('timerH2Plan', JSON.stringify(Dm));
+                t('mover tópico: o irmão com a mesma chave continua feito', h2MoveTopic(1, 'Modelo ORVR ~3h', 2) === true && !!loadH2()[h2TopicKey(1, 'Modelo ORVR ~4h')]);
+                // âncora: acrescentar a estimativa não tira o destaque
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, wkw_1: 'Entrega X ~5h', wkanchor_1: 'Entrega X' }));
+                h2ApplyPlanConfig();
+                const boxA = document.createElement('div');
+                boxA.innerHTML = h2WkTopicsHtml(loadH2().wkw_1, 1);
+                t('âncora: comparar sem a estimativa mantém o destaque', !!boxA.querySelector('.wk-topic.anchor') && !!boxA.querySelector('.wk-anchor-btn.on'));
+                // seletor "Em quê?": dia futuro entra, escolha velha é revalidada e vence a subcategoria
+                const kH = h2TopicKey(1, 'Hoje A ~1h'), kB = h2TopicKey(1, 'Amanha B ~2h');
+                const docP = { planStart: '2027-01-04', planWeeks: 26, wkw_1: 'Hoje A ~1h\nAmanha B ~2h' };
+                docP[h2PlanCalKey(1, 't' + kH.slice(kH.lastIndexOf('_') + 1))] = '2027-01-06';
+                docP[h2PlanCalKey(1, 't' + kB.slice(kB.lastIndexOf('_') + 1))] = '2027-01-07';
+                localStorage.setItem('timerH2Plan', JSON.stringify(docP));
+                h2ApplyPlanConfig();
+                t('etiqueta: entrega marcada para um dia mais adiante entra no seletor', h2TagOptions().some(o => o.tag === 'Amanha B') && h2TagOptions().some(o => o.tag === 'Hoje A'));
+                localStorage.setItem('timerTagPick', 'Hoje A');
+                renderTagPick();
+                const keepSub = state.subcategory;
+                state.subcategory = 'Modelagem';
+                $('#startBtn').click();
+                const subRodando = state.subcategory, rodou = state.running === true;
+                $('#stopBtn').click();
+                t('etiqueta: "Em quê?" vence a subcategoria do seletor de categoria', rodou && subRodando === 'Hoje A' && state.running === false);
+                state.subcategory = keepSub;
+                const selT = $('#tagPick');
+                const Dx = loadH2(); Dx[kH] = true; localStorage.setItem('timerH2Plan', JSON.stringify(Dx));
+                selT.value = 'Hoje A';
+                selT.dispatchEvent(new Event('change', { bubbles: true }));
+                t('etiqueta: escolha que saiu do plano volta para "sem etiqueta" na hora', selT.value === '' && h2PickedTag() === '' && [...selT.options].every(o => o.value !== 'Hoje A'));
+                localStorage.removeItem('timerTagPick');
               } finally {
                 pushToCloud = realPush;
                 lastPushedSessionAt = keepCur;

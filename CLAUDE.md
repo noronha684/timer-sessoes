@@ -26,7 +26,7 @@ wrangler deploy                        # app  → timer.gnoronha.app
 wrangler deploy -c wrangler.api.jsonc  # API  (só quando mexer no worker.js)
 ```
 - O GitHub **não deploya** nada (o Workers Builds foi desconectado). GitHub = backup do código.
-- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v174** em 25/dez/2026).
+- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v175** em 25/dez/2026).
 - O SW tem um **cache permanente `CDN_CACHE`** (fontes + Firebase SDK) que sobrevive a bumps — NÃO apagá-lo no activate (era isso que causava primeira abertura de 3–5 min pós-deploy: re-download de 3 CDNs com DNS de roteador ruim). Imutáveis (woff2/firebasejs) = cache-first puro; CSS do Google Fonts = stale-while-revalidate em modo CORS (opaque nunca entra). **Se mudar a versão do firebasejs no index.html, atualizar `FIREBASEJS_VER` no service-worker.js** (poda das versões velhas no activate).
 - Segredos da API (todos já setados; `wrangler deploy` preserva): `WHOOP_CLIENT_SECRET`, `ANTHROPIC_API_KEY` (usado pelo `/api/suggest-week`; sem ele o endpoint responde 501) e `OWNER_UID` (trava a API ao uid do dono — outros uids levam 403). `wrangler secret put <NOME> -c wrangler.api.jsonc`.
 - Rollback rápido da API: `wrangler rollback -c wrangler.api.jsonc`.
@@ -149,6 +149,16 @@ Saiu da rodada "estratégias da net" (4 frentes pesquisadas + conferência céti
 - **"Onde parei"** (`#pareiIn` sob o botão de iniciar; `#pareiPrev` acima do seletor de duração): uma linha por dia em `parei_<AAAA-MM-DD>` no doc h2Plan, gravada só no `change` do campo (`saveParei`); a última nota de um dia ANTERIOR aparece no dia seguinte. Poda (>45 dias) acontece no próprio gesto, nunca em render. `renderParei` não mexe no campo enquanto ele tem foco (pull no meio da digitação).
 - **Copiar resumo da semana** (`#wrCopy` na Revisão; `weekSummaryText(offset)`): texto puro com horas × grade, dias com a meta batida, tópicos feitos/estimado/real da semana do plano, âncora, placar dos balanços e a 1ª entrega da semana seguinte. Só leitura; envio é manual.
 - **Ficou de fora de propósito:** piso semanal de 18h (conflita com a decisão do dono de 8h/dia mínimas), lembrete de início (as duas conferências divergem: a 1ª sessão dele já começa às 08:24 na mediana), XP por entrega, e a mudança de "dia ganho" exigir foco (decisão dele: hoje dá para ganhar o dia só com a rotina).
+
+## Revisão independente da v173 (25/dez/26, SW v175)
+4 agentes (2 revisores + contraprova), 11 achados: 8 confirmados e corrigidos, 2 já existiam antes (corrigidos de passagem), 1 duplicado. Regras que saem daqui:
+- **Etiqueta num ponto só:** `h2TopicTag` = `txt.trim().slice(0, 80).trim()`. O servidor apara (`validSession`), então um corte que caía em espaço gravava 79 caracteres no D1 e o real do tópico sumia nos OUTROS aparelhos. Não reescrever o corte à mão; `h2TagHours` também apara a chave.
+- **Mesmo texto em 2+ linhas do plano = recorrente** (`h2EstRows` marca `rec` e zera o `real`; `h2DupTags()` para os chips): a soma das sessões é uma só, e creditar o total a cada linha inflava o fator pessoal e mostrava "feito 12h" em semana futura. Para medir, o texto do tópico tem de ser único (o carregador do plano da Orizon prefixa `D<dia> ·`).
+- **Edição no lugar não re-renderiza a seção:** a linha de carga (`[data-wkload]`) e o resumo (`#h2LoadSum`) são refeitos por `h2RefreshLoad(c)` depois de trocar o texto do tópico, marcar o feito do tópico e o feito da semana.
+- **"Falta" do resumo** ignora semana fechada pelo `wk_N` (mesma regra dos Atrasados).
+- **Chave do tópico sem a estimativa** faz `X ~4h` e `X ~3h` na mesma semana dividirem feito/dia. Aceito (não separar agora); `h2MoveTopic` só apaga o feito se nenhum irmão ficou com a mesma chave.
+- **Seletor "Em quê?":** é refeito no pull (`applyServerSnapshot`), no `refreshWhoami`, no próprio `change` (escolha que saiu do plano volta para "sem etiqueta" na frente do usuário) e no `focusout`; lista também as entregas com dia marcado MAIS ADIANTE na semana (`h2DayPlanEntries().ahead`, que só ele usa); e **vence a subcategoria** escolhida no seletor de categoria. Só o ▶ do plano tem precedência (`window._dpPlayTag`, consumido no início do handler do `startBtn`).
+- Já existiam: âncora comparava o texto cru (acrescentar `~5h` tirava o destaque) e o chip da categoria ficava com a etiqueta da sessão anterior (`updateCategoryLabel()` no fim da sessão).
 
 ## Pendências conhecidas
 - Ativar **Email/Password** no console do Firebase (Google já funciona): Authentication → Sign-in method → Email/Password → Enable. (Único item não-código da rodada de 31/jul.)

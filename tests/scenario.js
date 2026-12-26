@@ -20,6 +20,11 @@
     {
       const pill = document.querySelector('.preset-pill.active');
       t('duração padrão é 60 min (estado, seletor, relógio e pílula)', state.durationMs === 60 * 60000 && state.remainingMs === 60 * 60000 && $$('#durationValue').textContent === '60' && /^60:00/.test($$('#display').textContent.trim()) && !!pill && pill.dataset.preset === '60');
+      // v178: de 100 min em diante o relógio tem 6 caracteres e ganha o corpo menor (não invade o anel)
+      setDurationMinutes(120);
+      const longo = $$('#display').classList.contains('d2-long') && /^120:00/.test($$('#display').textContent.trim()) && $$('#startBtn').textContent.trim() === 'Iniciar 120 min';
+      setDurationMinutes(60);
+      t('relógio de 100 min ou mais usa o corpo menor (classe d2-long) e volta em 60', longo && !$$('#display').classList.contains('d2-long') && $$('#startBtn').textContent.trim() === 'Iniciar 60 min');
     }
 
     // 2) Start duplo NÃO cria segunda sessão (raiz do bug "não pausa" de 20/jul)
@@ -718,6 +723,358 @@
                 selT.value = 'Hoje A';
                 selT.dispatchEvent(new Event('change', { bubbles: true }));
                 t('etiqueta: escolha que saiu do plano volta para "sem etiqueta" na hora', selT.value === '' && h2PickedTag() === '' && [...selT.options].every(o => o.value !== 'Hoje A'));
+                // ===== v178: timer pronto para iniciar (lista de blocos, cartão AGORA, linha do dia) =====
+                {
+                  // quarta 06/jan: "Dois A" feito hoje, "Dois B" aberto hoje com 30 min de sessão, "Dois C" sem dia
+                  const kd1 = h2TopicKey(1, 'Dois A ~2h'), kd2 = h2TopicKey(1, 'Dois B ~1h');
+                  const docV = { planStart: '2027-01-04', planWeeks: 26, wkw_1: 'Dois A ~2h\nDois B ~1h\nDois C', wkanchor_1: 'Dois B ~1h' };
+                  docV[h2PlanCalKey(1, 't' + kd1.slice(kd1.lastIndexOf('_') + 1))] = '2027-01-06';
+                  docV[h2PlanCalKey(1, 't' + kd2.slice(kd2.lastIndexOf('_') + 1))] = '2027-01-06';
+                  docV[kd1] = true;
+                  localStorage.setItem('timerH2Plan', JSON.stringify(docV));
+                  h2ApplyPlanConfig();
+                  localStorage.setItem('timerSessions', JSON.stringify({ '2027-01-06': [{ category: 'Trabalho', durationMs: 30 * 60000, subcategory: 'Dois B', at: new Date('2027-01-06T09:00:00').getTime() }] }));
+                  localStorage.removeItem('timerTagPick');
+                  renderTagPick();
+                  const linhas = () => [...document.querySelectorAll('#d2Blocks [data-d2tag]')];
+                  const selV = $('#tagPick');
+                  t('d2: lista de blocos assume o lugar do seletor, que segue no DOM escondido por classe',
+                    linhas().map(b => b.dataset.d2tag).join('|') === 'Dois B|Dois C' && linhas().every(b => b.tagName === 'BUTTON' && b.getAttribute('aria-pressed') === 'false')
+                    && /Hoje/.test($('#d2Blocks').textContent) && /Semana/.test($('#d2Blocks').textContent)
+                    && selV.classList.contains('d2-off') && selV.style.display !== 'none' && getComputedStyle(selV).display === 'none' && selV.options.length === 3
+                    && /sem etiqueta: escolha um bloco abaixo/.test($('#d2Now').textContent));
+                  linhas()[0].click();
+                  t('d2: clicar num bloco grava a etiqueta local e marca a linha',
+                    localStorage.getItem('timerTagPick') === 'Dois B' && h2PickedTag() === 'Dois B' && selV.value === 'Dois B'
+                    && linhas()[0].getAttribute('aria-pressed') === 'true' && linhas()[1].getAttribute('aria-pressed') === 'false');
+                  const nowV = $('#d2Now').textContent;
+                  t('d2: cartão AGORA mostra o bloco, a posição no dia e o real de ~estimado',
+                    /Dois B/.test(nowV) && /Bloco 2 de 2/.test(nowV) && /0h30 de ~1h/.test(nowV) && $('#d2Now .d2-bar i').style.width === '50%');
+                  const segsV = [...document.querySelectorAll('#d2Day .d2-seg')];
+                  t('d2: linha do dia com feito / meta e um segmento por bloco de hoje',
+                    /Qua 6 jan/.test($('#d2Day').textContent) && /5h00 \/ 5h/.test($('#d2Day').textContent) && segsV.length === 2
+                    && segsV[0].style.flexGrow === '2' && segsV[0].querySelector('i').style.width === '100%' && !segsV[0].classList.contains('on')
+                    && segsV[1].style.flexGrow === '1' && segsV[1].querySelector('i').style.width === '50%' && segsV[1].classList.contains('on'));
+                  const ancV = $('#d2Anchor');
+                  const ancOk = !ancV.hidden && /Âncora da semana/.test(ancV.textContent) && /Dois B/.test(ancV.textContent) && !/~1h/.test(ancV.textContent);
+                  linhas()[0].click(); // clicar na escolhida volta para sem etiqueta
+                  const semV = localStorage.getItem('timerTagPick') === '' && h2PickedTag() === '' && selV.value === ''
+                    && linhas().every(b => b.getAttribute('aria-pressed') === 'false') && /sem etiqueta/.test($('#d2Now').textContent);
+                  const docS = loadH2(); delete docS.wkanchor_1; localStorage.setItem('timerH2Plan', JSON.stringify(docS));
+                  renderTagPick();
+                  t('d2: clicar no bloco escolhido volta para sem etiqueta; âncora sem a estimativa some quando não há âncora', semV && ancOk && $('#d2Anchor').hidden === true);
+                  // o botão principal mostra a duração; ao fim, volta ao padrão de 60 que os outros cenários esperam
+                  document.querySelector('.preset-pill[data-preset="25"]').click();
+                  const lab25 = $('#startBtn').textContent;
+                  $('#durationUp').click();
+                  const lab30 = $('#startBtn').textContent, semPilula = !document.querySelector('.preset-pill.active');
+                  document.querySelector('.preset-pill[data-preset="60"]').click();
+                  t('d2: botão principal acompanha a duração (pílulas e ajuste fino)',
+                    lab25 === 'Iniciar 25 min' && lab30 === 'Iniciar 30 min' && semPilula && $('#startBtn').textContent === 'Iniciar 60 min'
+                    && $('#durationValue').textContent === '60' && state.durationMs === 60 * 60000 && document.querySelector('.preset-pill.active').dataset.preset === '60');
+                }
+                // ===== v178: sessão em andamento (linha de apoio, bloco em foco, "Depois") =====
+                {
+                  // quarta 06/jan, 10h: hoje tem "Dois A" (feito), "Dois B" (30 min gravados) e "Dois D"; "Dois C" fica sem dia
+                  const kd4 = h2TopicKey(1, 'Dois D ~2h');
+                  const docR = loadH2();
+                  docR.wkw_1 = 'Dois A ~2h\nDois B ~1h\nDois C\nDois D ~2h';
+                  docR[h2PlanCalKey(1, 't' + kd4.slice(kd4.lastIndexOf('_') + 1))] = '2027-01-06';
+                  localStorage.setItem('timerH2Plan', JSON.stringify(docR));
+                  h2ApplyPlanConfig();
+                  const tabR = document.querySelector('.tab.active');
+                  const keepSeqR = lastRemoteTimerSeq, keepStampR = lastRemoteTimerStamp;
+                  const realDM = d2DayModel, realPaint = d2RunPaint;
+                  let nPlano = 0, nPinta = 0; // quantas vezes o plano foi relido e a tela repintada
+                  let okSemEst = false;
+                  d2DayModel = (o) => { nPlano++; return realDM(o); };
+                  d2RunPaint = () => { nPinta++; return realPaint(); };
+                  const txR = (s) => $(s).textContent;
+                  try {
+                    // entra pelo ▶ do plano (não passa pela escolha do "Em quê?")
+                    renderDayPlan();
+                    const rowB = [...document.querySelectorAll('#dayPlanCard .dp-task')].find((r) => r.querySelector('.dp-text').textContent.trim() === 'Dois B');
+                    rowB.querySelector('[data-dpact="play"]').click();
+                    t('d2 sessão: ▶ do plano abre com bloco N de M, real de ~estimado, término e o próximo bloco',
+                      state.running === true && state.subcategory === 'Dois B' && $('#focusRunning').style.display !== 'none'
+                      && /Bloco 2 de 3/.test(txR('#d2RunBlock')) && /Dois B/.test(txR('#d2RunBlock')) && /0h30 de ~1h/.test(txR('#d2RunBlock')) && $('#d2RunBlock .d2-bar i').style.width === '50%'
+                      && txR('#runningSub') === 'de 60 min · termina às 11h00' && txR('#d2RunState') === 'Em foco' && txR('#runningCat') === state.category
+                      && /Depois: Dois D/.test(txR('#d2RunNext')) && /~2h/.test(txR('#d2RunNext'))
+                      && /Qua 6 jan/.test(txR('#d2RunDay')) && /5h00 \/ 5h/.test(txR('#d2RunDay')));
+                    // ao vivo: dentro de 12 s o tick não repinta; depois soma o tempo da sessão sem reler o plano
+                    nPlano = 0; nPinta = 0;
+                    at('2027-01-06T10:00:10');
+                    tick();
+                    const semRepintar = nPinta === 0 && nPlano === 0 && /^59:50/.test(txR('#display').trim());
+                    at('2027-01-06T10:15:00');
+                    tick();
+                    const segsR = [...document.querySelectorAll('#d2RunDay .d2-seg')];
+                    t('d2 sessão: tick tem throttle e soma o tempo da sessão ao bloco e ao dia sem reler o plano',
+                      semRepintar && nPinta === 1 && nPlano === 0 && /0h45 de ~1h/.test(txR('#d2RunBlock')) && $('#d2RunBlock .d2-bar i').style.width === '75%'
+                      && /5h15 \/ 5h/.test(txR('#d2RunDay')) && segsR.length === 3 && segsR[1].classList.contains('on') && segsR[1].querySelector('i').style.width === '75%'
+                      && txR('#runningSub') === 'de 60 min · termina às 11h00');
+                    $('#pauseBtn').click();
+                    const pausou = txR('#runningSub') === 'de 60 min · pausado' && txR('#d2RunState') === 'Pausado' && $('#ringProgress').classList.contains('paused') && nPlano === 0;
+                    at('2027-01-06T10:30:00');
+                    $('#pauseBtn').click();
+                    t('d2 sessão: pausado no lugar da hora; retomar relê o plano uma vez e refaz o término',
+                      pausou && state.paused === false && nPlano === 1 && txR('#runningSub') === 'de 60 min · termina às 11h15' && txR('#d2RunState') === 'Em foco'
+                      && !$('#ringProgress').classList.contains('paused') && /0h45 de ~1h/.test(txR('#d2RunBlock')));
+                    $('#stopBtn').click(); // grava 15 min em "Dois B" (30 + 15 = 45 min)
+                    const sumiu = state.running === false && $('#d2RunBlock').hidden === true && txR('#d2RunBlock') === '' && $('#d2RunNext').hidden === true && $('#focusRunning').style.display === 'none';
+                    // sessão adotada de outro aparelho: último bloco de hoje, o "Depois" volta ao primeiro aberto
+                    const nowR = Date.now(), seqR = lastRemoteTimerSeq + 1000;
+                    applyRemoteTimer({ by: 'devR', device: 'devR', sessionId: nowR - 10 * 60000, startedAt: nowR - 10 * 60000, totalElapsedMs: 0, durationMs: 25 * 60000, category: 'Trabalho', subcategory: 'Dois D', paused: false, updatedAt: nowR, seq: seqR });
+                    const adotou = state.running === true && state.owner === 'devR' && /Bloco 3 de 3/.test(txR('#d2RunBlock')) && /Dois D/.test(txR('#d2RunBlock')) && /0h10 de ~2h/.test(txR('#d2RunBlock'))
+                      && txR('#runningSub') === 'de 25 min · termina às 10h45' && txR('#runningCat') === 'Trabalho' && /Depois: Dois B/.test(txR('#d2RunNext')) && /~1h/.test(txR('#d2RunNext'));
+                    applyRemoteTimer({ by: 'devR', stopped: true, sessionId: nowR - 10 * 60000, updatedAt: nowR + 1000, seq: seqR + 1 });
+                    t('d2 sessão: bloco some ao terminar; sessão adotada de outro aparelho entra com o bloco certo',
+                      sumiu && adotou && state.running === false && $('#d2RunBlock').hidden === true && $('#d2RunNext').hidden === true);
+                    // restaurada no boot, pausada, com subcategoria que não é tópico do plano: só o texto
+                    localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: true, startedAt: nowR - 20 * 60000, totalElapsedMs: 20 * 60000, durationMs: 50 * 60000, category: 'Trabalho', subcategory: 'Sub solta', sessionId: nowR - 20 * 60000, local: true }));
+                    restoreTimerState();
+                    t('d2 sessão: restaurada no boot com subcategoria fora do plano mostra só o texto',
+                      state.running === true && state.paused === true && txR('#runningSub') === 'de 50 min · pausado' && txR('#d2RunBlock') === 'Sub solta'
+                      && !$('#d2RunBlock .d2-eyebrow') && !$('#d2RunBlock .d2-meter') && /Depois: Dois B/.test(txR('#d2RunNext')));
+                    $('#stopBtn').click();
+                    document.querySelector('.preset-pill[data-preset="60"]').click(); // adoção e restore trocaram a duração
+                    // bloco sem estimativa: rótulo e texto, sem barra; plano editado no meio da sessão refaz o "Depois"
+                    localStorage.setItem('timerTagPick', 'Dois C');
+                    renderTagPick();
+                    $('#startBtn').click();
+                    const semEst = state.subcategory === 'Dois C' && /Da semana/.test(txR('#d2RunBlock')) && /Dois C/.test(txR('#d2RunBlock')) && !$('#d2RunBlock .d2-meter') && /Depois: Dois B/.test(txR('#d2RunNext'));
+                    const docF = loadH2(); docF[h2TopicKey(1, 'Dois B ~1h')] = true; localStorage.setItem('timerH2Plan', JSON.stringify(docF));
+                    renderTagPick();
+                    okSemEst = semEst && /Depois: Dois D/.test(txR('#d2RunNext')) && /~2h/.test(txR('#d2RunNext')) && state.running === true;
+                    $('#stopBtn').click();
+                  } finally {
+                    d2DayModel = realDM; d2RunPaint = realPaint;
+                    lastRemoteTimerSeq = keepSeqR; lastRemoteTimerStamp = keepStampR;
+                    if (state.running) $('#stopBtn').click();
+                    if (state.durationMs !== 60 * 60000) document.querySelector('.preset-pill[data-preset="60"]').click();
+                    if (tabR) tabR.click();
+                  }
+                  t('d2 sessão: bloco sem estimativa fica sem barra; plano que muda no meio refaz o "Depois"; ao sair volta o timer pronto de 60 min',
+                    okSemEst && state.running === false && $('#focusIdle').style.display !== 'none' && $('#startBtn').textContent === 'Iniciar 60 min' && state.durationMs === 60 * 60000 && window._d2Run === null);
+                }
+                // ===== v178: plano de hoje (azulejos, atrasados em âmbar, próximo bloco, faixa da semana) =====
+                {
+                  // quarta 13/jan (semana 2). Hoje: "Tres A" (feito) e "Tres B" (30 min gravados); ontem: "Tres C"
+                  // (3h40 gravadas contra ~3h); sem dia: "Tres D"; "Velho X" ficou aberto na semana 1
+                  at('2027-01-13T10:00:00');
+                  const slugT = (n, x) => { const k = h2TopicKey(n, x); return 't' + k.slice(k.lastIndexOf('_') + 1); };
+                  const docT = { planStart: '2027-01-04', planWeeks: 26, wkw_1: 'Velho X ~1h', wkw_2: 'Tres A ~2h\nTres B ~1h\nTres C ~3h\nTres D' };
+                  docT[h2PlanCalKey(2, slugT(2, 'Tres A ~2h'))] = '2027-01-13';
+                  docT[h2PlanCalKey(2, slugT(2, 'Tres B ~1h'))] = '2027-01-13';
+                  docT[h2PlanCalKey(2, slugT(2, 'Tres C ~3h'))] = '2027-01-12';
+                  docT[h2TopicKey(2, 'Tres A ~2h')] = true;
+                  localStorage.setItem('timerH2Plan', JSON.stringify(docT));
+                  h2ApplyPlanConfig();
+                  localStorage.setItem('timerSessions', JSON.stringify({
+                    '2027-01-12': [{ category: 'Trabalho', durationMs: 220 * 60000, subcategory: 'Tres C', at: new Date('2027-01-12T15:00:00').getTime() }],
+                    '2027-01-13': [{ category: 'Trabalho', durationMs: 30 * 60000, subcategory: 'Tres B', at: new Date('2027-01-13T09:00:00').getTime() }] }));
+                  const histT = loadHistory(); // semana 2: 5h + 3h40 + 0h30 = 9h10, contra 25h da grade
+                  ['2027-01-14', '2027-01-15', '2027-01-16', '2027-01-17'].forEach((k) => { delete histT[k]; });
+                  histT['2027-01-11'] = { Trabalho: 5 * 3600000 }; histT['2027-01-12'] = { Trabalho: 220 * 60000 }; histT['2027-01-13'] = { Trabalho: 30 * 60000 };
+                  localStorage.setItem('timerHistory', JSON.stringify(histT));
+                  const tabT = document.querySelector('.tab.active');
+                  const keepH2Tab = h2Active, keepH2TabLS = localStorage.getItem('timerH2Tab');
+                  try {
+                    document.querySelector('.tab[data-panel="plano"]').click(); // desenha o card com a aba à vista (dá para medir)
+                    const cardT = $('#dayPlanCard');
+                    const tile = (k) => cardT.querySelector(`[data-d2tile="${k}"] .d2-tile-val`).textContent;
+                    const rowT = (txt) => [...cardT.querySelectorAll('.dp-task')].find((r) => r.querySelector('.dp-text').textContent.trim() === txt);
+                    const numsT = (r) => r.querySelector('.d2-dp-nums').textContent.replace(/\u00a0/g, ' ');
+                    t('d2 hoje: cabeçalho com o dia e três azulejos (a fazer = blocos abertos de hoje, descontado o real; atrasado não entra)',
+                      cardT.style.display !== 'none' && /Qua 13 jan/.test(cardT.querySelector('.dp-head').textContent) && cardT.querySelector('.dp-title').textContent === 'Plano de hoje'
+                      && tile('todo') === '~0,5h' && tile('done') === '1 de 2' && tile('meta') === '5h' && cardT.querySelectorAll('.d2-tile').length === 3);
+                    // atrasados: um desta semana (dia marcado já passou, real acima da estimativa) e um da semana anterior
+                    const probeT = document.createElement('span'); probeT.style.color = 'var(--warn)'; document.body.appendChild(probeT);
+                    const corWarn = getComputedStyle(probeT).color; probeT.remove();
+                    const secL = cardT.querySelector('[data-d2sec="late"]');
+                    const rC = rowT('Tres C'), rX = rowT('Velho X');
+                    const lateOk = !!secL && secL.contains(rC) && secL.contains(rX) && /Atrasados/.test(secL.textContent)
+                      && getComputedStyle(secL.querySelector('.d2-blocks-title')).color === corWarn && getComputedStyle(rC.querySelector('.d2-box')).borderTopColor === corWarn
+                      && getComputedStyle(rowT('Tres B').querySelector('.d2-box')).borderTopColor !== corWarn
+                      && numsT(rC) === '3h40 de ~3h · ter 12 · passou 40 min' && rC.dataset.dpn === '2' && !!rC.querySelector('.dp-est.over') && !!rC.querySelector('[data-dpact="today"]')
+                      && numsT(rX) === '0h00 de ~1h · sem 1 · sex 8' && rX.dataset.dpn === '1' && !rX.querySelector('.dp-est.over') && !rX.querySelector('[data-dpact="today"]') && !!rX.querySelector('.dp-play');
+                    rX.querySelector('[data-dpact="toggle"]').click(); // o feito vai para a semana 1, não para a corrente
+                    const docT2 = loadH2();
+                    t('d2 hoje: atrasados em âmbar com real de ~estimado, dia de origem e "passou"; o feito grava na semana da linha',
+                      lateOk && docT2[h2TopicKey(1, 'Velho X ~1h')] === true && !docT2[h2TopicKey(2, 'Velho X ~1h')] && !rowT('Velho X') && !!rowT('Tres C') && tile('todo') === '~0,5h');
+                    const rA = rowT('Tres A'), rB = rowT('Tres B'), rD = rowT('Tres D');
+                    const alvo44 = (el) => { const b = el.getBoundingClientRect(); return el.tagName === 'BUTTON' && b.width >= 44 && b.height >= 44; };
+                    const bordaT = cardT.getBoundingClientRect().right + 0.5;
+                    t('d2 hoje: linha com marcar, ▶ e mover de dia em botões de 44px; estimativa fora do texto; nada estoura o card',
+                      cardT.querySelector('[data-d2sec="today"]').contains(rB) && cardT.querySelector('[data-d2sec="pool"]').contains(rD) && /Sem dia nesta semana/.test(cardT.textContent)
+                      && rB.querySelector('.dp-est').textContent === '0h30 de ~1h' && ![...cardT.querySelectorAll('.dp-text')].some((el) => /~\d/.test(el.textContent))
+                      && [...cardT.querySelectorAll('.dp-check, .dp-play, .dp-toweek, .d2-cta, .d2-week')].length === 13 && [...cardT.querySelectorAll('.dp-check, .dp-play, .dp-toweek, .d2-cta, .d2-week')].every(alvo44)
+                      && !!rB.querySelector('.dp-check[data-dpact="toggle"]') && !!rB.querySelector('.dp-play[data-dpact="play"]') && !!rB.querySelector('.dp-toweek[data-dpact="unday"]')
+                      && rA.classList.contains('done') && !rA.querySelector('.dp-play') && rA.querySelector('.dp-check').getAttribute('aria-pressed') === 'true'
+                      && !!rD.querySelector('[data-dpact="today"]') && !rD.querySelector('.dp-est')
+                      && [...cardT.querySelectorAll('*')].every((el) => el.getBoundingClientRect().right <= bordaT));
+                    // atrasados não enterram o dia: mais de 4 ficam atrás de "Mostrar mais" (só memória da aba)
+                    {
+                      const docKeepL = localStorage.getItem('timerH2Plan');
+                      const docL = JSON.parse(docKeepL);
+                      const nomesL = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6'];
+                      nomesL.forEach((x) => { docL[h2PlanCalKey(2, slugT(2, x + ' ~1h'))] = '2027-01-11'; });
+                      const poeL = (k) => { docL.wkw_2 = ['Tres A ~2h', 'Tres B ~1h'].concat(nomesL.slice(0, k).map((x) => x + ' ~1h')).join('\n'); localStorage.setItem('timerH2Plan', JSON.stringify(docL)); renderDayPlan(); };
+                      const linhasL = () => [...cardT.querySelectorAll('[data-d2sec="late"] .dp-task')].map((r) => r.querySelector('.dp-text').textContent.trim()).join(',');
+                      const maisL = () => cardT.querySelector('[data-d2late]');
+                      const stampL = localStorage.getItem('timerStamps');
+                      window._d2LateOpen = false;
+                      poeL(6);
+                      const fechadoL = linhasL() === 'L1,L2,L3' && !!maisL() && maisL().tagName === 'BUTTON' && maisL().textContent === 'Mostrar mais 3 atrasados' && maisL().getAttribute('aria-expanded') === 'false'
+                        && /6 blocos · 6h estimadas/.test(cardT.querySelector('[data-d2sec="late"]').textContent) && tile('todo') === '~0,5h' && alvo44(maisL());
+                      maisL().click();
+                      const abertoL = linhasL() === 'L1,L2,L3,L4,L5,L6' && maisL().textContent === 'Mostrar menos' && maisL().getAttribute('aria-expanded') === 'true';
+                      maisL().click();
+                      const refechouL = linhasL() === 'L1,L2,L3' && localStorage.getItem('timerStamps') === stampL; // abrir e fechar não grava nada
+                      poeL(4); // um a mais que o teto: não vale esconder uma linha só
+                      const quatroL = linhasL() === 'L1,L2,L3,L4' && !maisL();
+                      window._d2LateOpen = false;
+                      localStorage.setItem('timerH2Plan', docKeepL);
+                      renderDayPlan();
+                      t('d2 hoje: mais de 4 atrasados ficam atrás de "Mostrar mais N atrasados"; abrir e fechar não grava; "A fazer" não soma atrasado',
+                        fechadoL && abertoL && refechouL && quatroL && !maisL());
+                    }
+                    // "Iniciar próximo bloco" = clique no ▶ do primeiro bloco aberto de hoje ("Tres B")
+                    const goT = () => $('#d2DpGo');
+                    const tinhaGo = !!goT() && goT().hidden === false && goT().textContent === 'Iniciar próximo bloco';
+                    goT().click();
+                    const rodouT = state.running === true && state.subcategory === 'Tres B' && document.querySelector('.tab.active').dataset.panel === 'timer' && /Tres B/.test($('#d2RunBlock').textContent);
+                    const sumiuNaHora = goT().hidden === true; // sem reler o plano: só o atributo
+                    document.querySelector('.tab[data-panel="plano"]').click();
+                    const sumiuT = !!goT() && goT().hidden === true && getComputedStyle(goT()).display === 'none';
+                    $('#stopBtn').click(); // aba Plano aberta: o card é refeito e o botão volta
+                    const voltouT = state.running === false && !!goT() && goT().hidden === false;
+                    const docT3 = loadH2(); docT3[h2TopicKey(2, 'Tres B ~1h')] = true; localStorage.setItem('timerH2Plan', JSON.stringify(docT3));
+                    renderDayPlan();
+                    t('d2 hoje: "Iniciar próximo bloco" segue o ▶ do primeiro bloco aberto de hoje e some com sessão rodando ou sem bloco aberto',
+                      tinhaGo && rodouT && sumiuNaHora && sumiuT && voltouT && !goT() && tile('done') === '2 de 2');
+                    // faixa da semana: horas de foco da semana contra a grade; o toque leva ao plano semanal
+                    const wkT = cardT.querySelector('.d2-week');
+                    const wkOk = !!wkT && wkT.tagName === 'BUTTON' && wkT.dataset.d2week === '2' && /Semana 2 · 11 a 15 jan/.test(wkT.textContent) && /feito 9h10 de 25h/.test(wkT.textContent) && wkT.querySelector('.d2-bar i').style.width === '37%';
+                    h2Active = 'okrs';
+                    wkT.click();
+                    const foiSem = document.querySelector('.tab.active').dataset.panel === 'semestre' && h2Active === 'plano' && !!$('#h2Content tr[data-h2wk="2"]');
+                    // convidado não tem a aba Semestre: fica na aba Plano, com o bloco do plano semanal desenhado ali
+                    localStorage.setItem('timerIsOwner', '0');
+                    h2Active = 'okrs';
+                    document.querySelector('.tab[data-panel="plano"]').click();
+                    cardT.querySelector('.d2-week').click();
+                    const convT = document.querySelector('.tab.active').dataset.panel === 'plano' && h2Active === 'okrs' && !!$('#weekPlanBlock tr[data-h2wk="2"]');
+                    t('d2 hoje: faixa da semana com feito de meta e barra; o toque abre Semestre > Plano semanal (convidado: o bloco na própria aba)', wkOk && foiSem && convT);
+                  } finally {
+                    localStorage.setItem('timerIsOwner', '1');
+                    renderWeekPlan();
+                    h2Active = keepH2Tab;
+                    if (keepH2TabLS == null) localStorage.removeItem('timerH2Tab'); else localStorage.setItem('timerH2Tab', keepH2TabLS);
+                    if (state.running) $('#stopBtn').click();
+                    if (tabT) tabT.click();
+                  }
+                }
+                // ===== v178: plano semanal com carga (cartão de duas linhas, legenda, barra de dois tons por semana) =====
+                {
+                  // quarta 03/fev, semana 5 de 8. Grade de 25h (5h de seg a sex); o Carnaval tira 10h da semana 6.
+                  // Ritmo medido = 20h (quatro semanas fechadas com 20h cada); hoje já tem 2h feitas.
+                  at('2027-02-03T10:00:00');
+                  const keepHistS = localStorage.getItem('timerHistory'), keepSessS = localStorage.getItem('timerSessions'), keepWPS = localStorage.getItem('timerWeekPlan');
+                  const keepH2TabS = h2Active, keepH2TabLSS = localStorage.getItem('timerH2Tab');
+                  const tabS = document.querySelector('.tab.active');
+                  const histS = { '2027-01-04': { Trabalho: 20 * 3600000 }, '2027-01-11': { Trabalho: 20 * 3600000 }, '2027-01-18': { Trabalho: 20 * 3600000 }, '2027-01-25': { Trabalho: 20 * 3600000 }, '2027-02-03': { Trabalho: 2 * 3600000 } };
+                  localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 8, wkw_5: 'Sem A ~10h\nSem B ~6h', wkw_6: 'Sem C ~30h', wkw_7: 'Sem D ~24h', wkw_8: 'Sem E' }));
+                  h2ApplyPlanConfig();
+                  localStorage.setItem('timerSessions', '{}');
+                  localStorage.setItem('timerHistory', JSON.stringify(histS));
+                  try {
+                    h2Active = 'plano';
+                    document.querySelector('.tab[data-panel="semestre"]').click(); // desenha a seção 07 com a aba à vista (dá para medir)
+                    const boxS = $('#h2Content');
+                    const txS = (el) => el.textContent.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+                    const sumS = () => boxS.querySelector('#h2LoadSum');
+                    const linS = (k) => sumS().querySelector(`.d2-sum [data-d2sum="${k}"]`);
+                    const numS = (k) => linS(k).querySelector('.d2-num');
+                    const wl = (n) => boxS.querySelector(`[data-wkload="${n}"]`);
+                    const isS = (n) => [...wl(n).querySelectorAll('.d2-gauge .d2-bar i')];
+                    const marcaS = (n) => wl(n).querySelector('.d2-gauge b');
+                    const cargaS = (n) => wl(n).querySelector('.wk-load');
+                    const probeS = document.createElement('span'); probeS.style.color = 'var(--warn)'; document.body.appendChild(probeS);
+                    const corWarnS = getComputedStyle(probeS).color; probeS.remove();
+                    const okS = (f) => { try { return !!f(); } catch { return false; } }; // peça que falta = teste falho, não exceção que derruba o cenário
+                    // 70h em aberto: hoje cabem 3h, quinta e sexta 5h, semana 6 só 15h, semana 7 25h → acaba na quinta 25/fev
+                    t('d2 semana: resumo em cartão de duas linhas (na meta da grade → data; no ritmo medido → semanas), frase do plano e legenda uma vez só', okS(() =>
+                      !!sumS() && /Plano: 70h estimadas · falta 70h · restam 4 semanas/.test(txS(sumS())) && sumS().querySelectorAll('.d2-sum [data-d2sum]').length === 2
+                      && /^Na meta da grade \(25h por semana\)/.test(txS(linS('grade'))) && numS('grade').textContent === 'termina em 25 fev' && !numS('grade').classList.contains('over')
+                      && /^No ritmo medido \(20h por semana\)/.test(txS(linS('ritmo'))) && numS('ritmo').textContent === '~4 semanas' && !numS('ritmo').classList.contains('over')
+                      && boxS.querySelectorAll('.d2-key').length === 1 && /até o ritmo medido/.test(txS(sumS().querySelector('.d2-key'))) && /acima do ritmo/.test(txS(sumS().querySelector('.d2-key')))));
+                    // semana 5: 16h de 25h, abaixo do ritmo. Semana 6: 30h contra meta de 15h e ritmo de 20h. Semana 7: 24h de 25h, acima do ritmo.
+                    const meio = (el) => { const b = el.getBoundingClientRect(); return b.left + b.width / 2; };
+                    t('d2 semana: barra de dois tons por semana (claro até o ritmo, âmbar do ritmo ao estimado, marca na meta); texto e classes over/tight seguem; semana sem estimativa fica sem linha', okS(() =>
+                      isS(5).length === 1 && isS(5)[0].style.width === '64%' && marcaS(5).style.left === '100%' && txS(cargaS(5)) === 'estimado 16h · meta 25h · seu ritmo 20h' && cargaS(5).className === 'wk-load'
+                      && isS(6).length === 2 && isS(6)[0].style.width === '66.7%' && isS(6)[1].style.width === '33.3%' && isS(6)[1].classList.contains('warn')
+                      && getComputedStyle(isS(6)[1]).backgroundColor === corWarnS && getComputedStyle(isS(6)[0]).backgroundColor !== corWarnS
+                      && isS(6)[1].getBoundingClientRect().left >= isS(6)[0].getBoundingClientRect().right && isS(6)[0].getBoundingClientRect().width > 20
+                      && marcaS(6).style.left === '50%' && Math.abs(meio(marcaS(6)) - meio(wl(6).querySelector('.d2-gauge'))) < 1.5
+                      && cargaS(6).classList.contains('over') && /^estimado 30h · meta 15h/.test(txS(cargaS(6))) && wl(6).querySelector('.d2-load').firstElementChild.classList.contains('d2-gauge')
+                      && isS(7)[0].style.width === '80%' && isS(7)[1].style.width === '16%' && marcaS(7).style.left === '100%' && cargaS(7).classList.contains('tight')
+                      && !!wl(8) && wl(8).innerHTML === ''));
+                    // edição no lugar (o texto muda no doc e a seção não é refeita): 86h não cabem em 4 semanas nem na grade
+                    const docS = loadH2(); docS.wkw_7 = 'Sem D ~40h'; localStorage.setItem('timerH2Plan', JSON.stringify(docS));
+                    h2RefreshLoad(boxS);
+                    const editou = okS(() => /^estimado 40h/.test(txS(cargaS(7))) && isS(7)[0].style.width === '50%' && isS(7)[1].style.width === '50%' && marcaS(7).style.left === '62.5%' && cargaS(7).classList.contains('over')
+                      && /Plano: 86h estimadas · falta 86h/.test(txS(sumS())) && numS('ritmo').textContent === '~5 semanas' && numS('ritmo').classList.contains('over') && getComputedStyle(numS('ritmo')).color === corWarnS
+                      && numS('grade').textContent === 'termina em 2 mar' && numS('grade').classList.contains('over'));
+                    okS(() => { boxS.querySelector('tr[data-h2wk="6"] .wk-topic-check').click(); return true; }); // gesto: concluir "Sem C" (30h saem do que falta)
+                    t('d2 semana: edição no lugar e feito do tópico refazem resumo e barras; o que não cabe no plano fica em âmbar', okS(() =>
+                      editou && loadH2()[h2TopicKey(6, 'Sem C ~30h')] === true && /falta 56h/.test(txS(sumS()))
+                      && numS('ritmo').textContent === '~3 semanas' && !numS('ritmo').classList.contains('over') && getComputedStyle(numS('ritmo')).color !== corWarnS
+                      && numS('grade').textContent === 'termina em 22 fev' && !numS('grade').classList.contains('over') && isS(6)[0].style.width === '66.7%' && isS(7)[1].style.width === '50%'));
+                    // largura de celular (360 menos as margens): cartão e legenda cabem; a barra e o texto ficam dentro da célula
+                    boxS.style.width = '324px';
+                    // rótulo e valor de cada linha do cartão: lado a lado sem encostar, ou o valor desce para a linha de baixo
+                    const semSobrepor = (k) => { const rg = document.createRange(); rg.selectNodeContents(linS(k).querySelector('.d2-sum-l')); const lb = rg.getBoundingClientRect(), nb = numS(k).getBoundingClientRect(); return lb.width > 0 && nb.width > 0 && (lb.right <= nb.left + 0.5 || nb.top >= lb.bottom - 0.5); };
+                    const cabeS = okS(() => { const rS = sumS().getBoundingClientRect(); return rS.width > 300 && rS.width <= 324.5 && sumS().scrollWidth <= sumS().clientWidth + 1
+                      && [...sumS().querySelectorAll('*')].every((el) => { const b = el.getBoundingClientRect(); return b.right <= rS.right + 0.5 && b.left >= rS.left - 0.5; })
+                      && semSobrepor('grade') && semSobrepor('ritmo')
+                      && [5, 6, 7].every((n) => { const td = wl(n).closest('td').getBoundingClientRect(); return [...wl(n).querySelectorAll('.d2-gauge, .d2-gauge b, .wk-load, .wk-load span')].every((el) => el.getBoundingClientRect().right <= td.right + 0.5 && el.getBoundingClientRect().left >= td.left - 0.5); }); });
+                    boxS.style.width = '';
+                    // convidado: o mesmo h2SecPlano desenhado na aba Plano
+                    localStorage.setItem('timerIsOwner', '0');
+                    document.querySelector('.tab[data-panel="plano"]').click();
+                    renderWeekPlan();
+                    const blkS = $('#weekPlanBlock');
+                    t('d2 semana: cartão e legenda cabem em largura de celular, barra e texto dentro da célula; a aba Plano do convidado desenha a mesma carga', okS(() =>
+                      cabeS && !!blkS.querySelector('#h2LoadSum .d2-sum') && /Plano: 86h estimadas · falta 56h/.test(txS(blkS.querySelector('#h2LoadSum')))
+                      && blkS.querySelectorAll('[data-wkload] .d2-gauge').length === 3 && blkS.querySelector('[data-wkload="7"] .d2-bar i').style.width === '50%' && blkS.querySelector('[data-wkload="8"]').innerHTML === ''));
+                    localStorage.setItem('timerIsOwner', '1');
+                    renderWeekPlan();
+                    // sem ritmo medido: barra toda clara e a legenda não fala de ritmo; sem grade: sem marca e sem data; tudo fechado: nada em aberto
+                    localStorage.setItem('timerHistory', '{}');
+                    h2RefreshLoad(boxS);
+                    const semRit = okS(() => numS('ritmo').textContent === 'sem medida ainda' && !boxS.querySelector('.d2-gauge i.warn') && !/acima do ritmo/.test(txS(sumS())) && /estimado da semana/.test(txS(sumS().querySelector('.d2-key')))
+                      && isS(7).length === 1 && isS(7)[0].style.width === '100%' && marcaS(7).style.left === '62.5%' && !/seu ritmo/.test(txS(cargaS(7))));
+                    localStorage.setItem('timerHistory', JSON.stringify(histS));
+                    localStorage.setItem('timerWeekPlan', '{}');
+                    h2RefreshLoad(boxS);
+                    const semMeta = okS(() => numS('grade').textContent === 'sem meta definida' && !boxS.querySelector('.d2-gauge b') && isS(5)[0].style.width === '100%' && !/meta da semana/.test(txS(sumS())) && txS(cargaS(5)) === 'estimado 16h · seu ritmo 20h');
+                    if (keepWPS == null) localStorage.removeItem('timerWeekPlan'); else localStorage.setItem('timerWeekPlan', keepWPS);
+                    const docZ = loadH2(); docZ.wk_5 = true; docZ.wk_7 = true; localStorage.setItem('timerH2Plan', JSON.stringify(docZ));
+                    h2RefreshLoad(boxS);
+                    t('d2 semana: sem ritmo medido a barra fica toda clara; sem meta na grade não há marca nem data; com tudo fechado, nada em aberto', okS(() =>
+                      semRit && semMeta && /falta 0h/.test(txS(sumS())) && numS('grade').textContent === 'nada em aberto' && numS('ritmo').textContent === 'nada em aberto'
+                      && !numS('grade').classList.contains('over') && !numS('ritmo').classList.contains('over') && !!marcaS(5) && isS(5)[0].style.width === '64%'));
+                  } finally {
+                    $('#h2Content').style.width = '';
+                    localStorage.setItem('timerIsOwner', '1');
+                    renderWeekPlan();
+                    const backS = (k, v) => { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); };
+                    backS('timerHistory', keepHistS); backS('timerSessions', keepSessS); backS('timerWeekPlan', keepWPS); backS('timerH2Tab', keepH2TabLSS);
+                    h2Active = keepH2TabS;
+                    if (tabS) tabS.click();
+                  }
+                }
                 localStorage.removeItem('timerTagPick');
               } finally {
                 pushToCloud = realPush;

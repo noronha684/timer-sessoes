@@ -2732,6 +2732,326 @@ window.firebaseConfig = {
   .bar-col { background: rgba(255,255,255,0.03); }
   .bar-col:hover { background: rgba(255,255,255,0.06); }
   .bar-col.selected { background: rgba(255,255,255,0.09); }
+
+  /* ============================================================
+     DESIGN v178 (Claude Design, dez/2026): hierarquia por bloco do
+     plano. Vem DEPOIS do Monólito e não traz cor nem fonte nova:
+     só as variáveis do app e o creme/branco translúcido dele.
+     Classes d2- de uso geral (as outras telas reaproveitam):
+       .d2-eyebrow  rótulo mono em caixa alta
+       .d2-mono     número em fonte mono
+       .d2-num      número mono pequeno, cor intermediária (.over = passou do estimado)
+       .d2-split    linha com as pontas separadas (texto à esquerda, número à direita)
+       .d2-bar      barra fina de progresso (<span class="d2-bar"><i style="width:N%">)
+       .d2-meter    barra fina + número na mesma linha
+       .d2-segs     barra segmentada; .d2-seg com flex-grow = peso, <i> = preenchimento, .on = destaque
+       .d2-card     cartão com fundo e moldura
+       .d2-quote    texto com fio à esquerda (rótulo .d2-eyebrow + .d2-quote-txt)
+       .d2-stack    coluna com respiro uniforme entre os blocos
+       .d2-off      some sem sair do DOM
+     ============================================================ */
+  :root {
+    --d2-mono: 'IBM Plex Mono', ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, monospace;
+    --d2-mid: var(--text-muted);            /* tom entre --text e --text-muted (texto secundário do desenho) */
+    --d2-track: rgba(255,255,255,0.10);     /* trilho das barras (o mesmo do .goal-bar) */
+  }
+  @supports (color: color-mix(in srgb, red 50%, blue)) {
+    :root { --d2-mid: color-mix(in srgb, var(--text) 80%, var(--bg)); }
+  }
+  .d2-off { display: none !important; }
+  .d2-mono { font-family: var(--d2-mono); font-variant-numeric: tabular-nums; letter-spacing: 0; }
+  .d2-eyebrow {
+    font-family: var(--d2-mono); font-size: 10px; line-height: 1.4; font-weight: 400;
+    letter-spacing: 0.18em; text-transform: uppercase; color: var(--text-muted);
+  }
+  .d2-num {
+    font-family: var(--d2-mono); font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums;
+    letter-spacing: 0; color: var(--d2-mid); white-space: nowrap;
+  }
+  .d2-num.over { color: var(--warn); }
+  .d2-split { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .d2-bar { display: block; height: 4px; border-radius: 2px; background: var(--d2-track); overflow: hidden; }
+  .d2-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--accent); transition: width 0.3s ease; }
+  .d2-meter { display: flex; align-items: center; gap: 10px; }
+  .d2-meter > .d2-bar { flex: 1 1 0; min-width: 0; }
+  .d2-segs { display: flex; gap: 3px; }
+  .d2-seg { flex: 1 1 0; min-width: 4px; height: 6px; border-radius: 3px; background: var(--d2-track); overflow: hidden; }
+  .d2-seg > i { display: block; height: 100%; background: var(--accent); transition: width 0.3s ease; }
+  .d2-seg.on { background: rgba(242,242,240,0.42); }
+  .d2-card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 18px 18px 16px; text-align: left; }
+  .d2-quote { border-left: 2px solid var(--border-strong); padding: 2px 0 2px 14px; display: flex; flex-direction: column; gap: 4px; text-align: left; }
+  .d2-quote-txt { font-size: 13.5px; line-height: 1.4; color: var(--d2-mid); overflow-wrap: anywhere; }
+  .d2-stack { display: flex; flex-direction: column; gap: 16px; text-align: left; }
+  .d2-stack [hidden] { display: none !important; }
+
+  /* --- Timer pronto para iniciar (#focusIdle) --- */
+  #focusIdle.d2-idle { padding: 2px 0 26px; margin-bottom: 0; text-align: left; overflow: visible; }
+  .d2-day { display: flex; flex-direction: column; gap: 9px; }
+  .d2-day-name { font-size: 13px; line-height: 1.4; color: var(--d2-mid); }
+  .d2-stack > .parei-prev { max-width: none; margin: 0; }
+  .d2-now { display: flex; flex-direction: column; gap: 10px; }
+  .d2-now-title {
+    font-size: 21px; line-height: 1.25; font-weight: 500; letter-spacing: -0.01em; color: var(--text);
+    min-height: 2.5em; overflow-wrap: anywhere;
+    /* no máximo 3 linhas: etiqueta de 80 caracteres não empurra o Iniciar para fora da dobra em 360x740 (o texto inteiro está na lista) */
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  }
+  /* mesma altura do título em 2 linhas + a linha do real: escolher um bloco não empurra a lista */
+  .d2-now-empty { min-height: 79px; display: flex; align-items: center; font-size: 14px; line-height: 1.45; color: var(--text-muted); }
+  .d2-set { display: flex; flex-direction: column; gap: 2px; }
+  .d2-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+  .d2-row-label { font-size: 13px; line-height: 1.3; color: var(--d2-mid); }
+  .d2-row-sub { color: var(--text-muted); }
+  .d2-row > .category-chip { margin: 0 -4px 0 0; padding: 6px 4px 6px 10px; min-height: 44px; min-width: 0; font-size: 14px; flex: 0 1 auto; }
+  .d2-row > .category-chip:hover { transform: none; }
+  .d2-row #categoryLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .d2-dur { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 0; }
+  .d2-dur > .preset-row { margin: 0; gap: 8px; justify-content: flex-end; }
+  .d2-dur .preset-pill { width: 56px; height: 44px; min-height: 44px; padding: 0; border-radius: 22px; font-size: 14px; font-weight: 600; }
+  .d2-step { display: flex; align-items: center; justify-content: space-between; }
+  .d2-step-btn {
+    width: 56px; height: 44px; display: grid; place-items: center; border: none; border-radius: 22px;
+    background: transparent; color: var(--d2-mid); cursor: pointer; font: inherit;
+    transition: color 0.15s ease, background 0.15s ease;
+  }
+  .d2-step-btn:hover { color: var(--text); background: var(--card-elev); }
+  .d2-step-btn:active { transform: scale(0.96); }
+  .d2-step-val { font-size: 12.5px; color: var(--d2-mid); white-space: nowrap; }
+  .d2-step-val > #durationValue { color: var(--text); }
+  .d2-go { display: flex; flex-direction: column; gap: 10px; }
+  .d2-idle #startBtn { margin-top: 0; height: 56px; padding: 0 18px; border-radius: 14px; }
+  .d2-go > .parei-in { max-width: none; margin: 0; min-height: 44px; padding: 10px 14px; border-radius: 12px; text-align: left; }
+  .d2-blocks { display: flex; flex-direction: column; gap: 8px; }
+  .d2-blocks-title { font-size: 13px; line-height: 1.4; font-weight: 600; color: var(--text); }
+  .d2-blocks .d2-num { font-size: 11px; color: var(--text-muted); }
+  .d2-grp { margin-top: 6px; }
+  .d2-grp-n { text-transform: none; letter-spacing: 0; font-size: 11px; } /* "4,5h": o h não vira maiúscula */
+  .d2-block {
+    display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 9px 14px;
+    text-align: left; border-radius: 14px; border: 1px solid var(--border); background: transparent;
+    color: var(--text); font: inherit; font-size: 13.5px; line-height: 1.3; cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .d2-block:hover { border-color: var(--border-strong); }
+  .d2-block[aria-pressed="true"] { background: var(--card-elev); border-color: rgba(242,242,240,0.6); }
+  .d2-dot { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--d2-mid); background: transparent; }
+  .d2-block[aria-pressed="true"] .d2-dot { background: var(--accent); }
+  .d2-block-txt { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .d2-block-est { flex: 0 0 auto; font-size: 11.5px; color: var(--d2-mid); white-space: nowrap; }
+  .d2-more {
+    align-self: flex-start; min-height: 44px; padding: 0 2px; border: none; background: transparent;
+    color: var(--text-muted); font: inherit; font-size: 13px; cursor: pointer;
+    text-decoration: underline; text-underline-offset: 4px; text-decoration-color: rgba(255,255,255,0.3);
+  }
+  .d2-more:hover { color: var(--text); text-decoration-color: var(--text); }
+  .d2-block:focus-visible, .d2-more:focus-visible, .d2-step-btn:focus-visible, .d2-dur .preset-pill:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  /* --- Sessão em andamento (#focusRunning) ---
+     O anel e o relógio são os de sempre (a casca desktop e o flutuante dependem deles); o que
+     muda é a moldura (.d2-card), a linha de apoio sob o anel, o bloco em foco e o "Depois". */
+  #focusRunning.d2-run { padding: 2px 0 26px; margin-bottom: 0; text-align: left; overflow: visible; }
+  #focusRunning.d2-run > .d2-stack { gap: 14px; }
+  .d2-run-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 16px 18px; border-radius: 24px; text-align: center; }
+  .d2-run .running-cat-row { margin: 0; gap: 8px; flex-wrap: wrap; row-gap: 2px; max-width: 100%; }
+  .d2-run .running-cat { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; min-width: 0; overflow-wrap: anywhere; }
+  .d2-run-state.paused { color: var(--warn); }
+  .d2-run .timer-ring-container { width: clamp(172px, 49vw, 240px); }
+  .d2-run .timer-display { font-size: clamp(50px, 14.5vw, 70px); font-weight: 200; letter-spacing: -0.03em; }
+  .d2-run .timer-display.d2-long { font-size: clamp(42px, 12vw, 58px); } /* 100 min ou mais: 6 caracteres */
+  .d2-run .timer-sub {
+    font-size: 13px; line-height: 1.4; min-height: 1.4em; letter-spacing: 0; text-transform: none;
+    color: var(--d2-mid); font-variant-numeric: tabular-nums;
+  }
+  .d2-run-block {
+    align-self: stretch; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--border);
+  }
+  .d2-run-title {
+    margin: 0; font-size: 19px; line-height: 1.28; font-weight: 500; letter-spacing: -0.01em; color: var(--text);
+    text-align: center; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+  }
+  .d2-run-block > .d2-meter { align-self: stretch; margin-top: 2px; }
+  #focusRunning.d2-run .controls { margin: 0; gap: 10px; }
+  .d2-run .btn-pause, .d2-run .btn-resume, .d2-run .btn-stop {
+    flex: 1 1 0; min-width: 0; height: 56px; padding: 0 14px; border-radius: 14px; font-size: 16px; box-shadow: none;
+  }
+  .d2-run .btn-pause, .d2-run .btn-resume { background: var(--accent); border: none; color: #131313; font-weight: 600; }
+  .d2-run .btn-stop { background: transparent; border: 1px solid rgba(255,255,255,0.22); color: var(--text); font-weight: 500; }
+  .d2-run .btn-stop:hover { border-color: rgba(255,255,255,0.4); }
+  .d2-run-next { font-size: 13px; line-height: 1.4; color: var(--d2-mid); }
+  .d2-run-next-txt { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .d2-run .btn-pip { align-self: center; flex: none; width: auto; min-height: 44px; margin: -6px 0 0; padding: 0 14px; }
+  .d2-run .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* Janela baixa: Pausar e Parar não podem cair para fora da dobra. O layout cheio precisa de
+     até ~800 px de altura (a janela padrão da casca desktop tem ~761 úteis; notebook, ~737), então
+     a compactação (anel menor, título do bloco em 2 linhas) vale até 800 px. Só abaixo de 700 px
+     (modo mini da casca, 400x640; celular pequeno) a linha do dia também some: o feito de hoje
+     continua no card Hoje, logo abaixo. */
+  @media (max-height: 800px) {
+    .d2-run-card { gap: 8px; padding: 12px 16px 14px; }
+    .d2-run .timer-ring-container { width: clamp(132px, 23vh, 172px); }
+    .d2-run .timer-display { font-size: clamp(40px, 7.4vh, 50px); }
+    .d2-run .timer-display.d2-long { font-size: clamp(33px, 6.1vh, 42px); }
+    .d2-run-block { margin-top: 2px; padding-top: 12px; gap: 6px; }
+    .d2-run-title { font-size: 17px; -webkit-line-clamp: 2; }
+  }
+  @media (max-height: 700px) {
+    #focusRunning.d2-run #d2RunDay { display: none; }
+  }
+
+  /* --- Plano de hoje (#dayPlanCard, aba Plano) ---
+     Cabeçalho com o dia e três azulejos, Atrasados em âmbar, blocos em cartões com a linha mono
+     "real de ~estimado", "Iniciar próximo bloco" e a faixa da semana no rodapé. As classes dp-
+     que o código e os testes leem (.dp-task, .dp-check, .dp-text, .dp-est, .dp-play, .dp-toweek)
+     continuam nas mesmas peças: .d2-dp só as reveste. De uso geral para as outras telas:
+       .d2-tiles / .d2-tile / .d2-tile-val   azulejos de número (rótulo .d2-eyebrow em cima)
+       .d2-cta      botão principal creme de 56px
+       .d2-pill     pílula de contorno pequena (o alvo de toque é o <button> em volta)
+       .d2-box      caixa de marcar de 20px (idem)
+       .d2-week     faixa clicável com .d2-split + .d2-bar */
+  .d2-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .d2-tile {
+    min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 12px 10px 11px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; text-align: left;
+  }
+  .d2-tile > .d2-eyebrow { letter-spacing: 0.12em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .d2-tile-val {
+    font-size: clamp(17px, 5.4vw, 22px); line-height: 1.25; font-weight: 500; font-variant-numeric: tabular-nums;
+    color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .d2-tile-val.all { color: var(--success); }
+  .d2-tile-val.none { color: var(--text-subtle); }
+  .d2-cta {
+    display: flex; align-items: center; justify-content: center; width: 100%; height: 56px; padding: 0 18px;
+    border: none; border-radius: 14px; background: var(--accent); color: #131313;
+    font: inherit; font-size: 16px; font-weight: 600; letter-spacing: 0.01em; cursor: pointer;
+  }
+  .d2-cta:hover { filter: brightness(0.97); }
+  .d2-cta:active { transform: scale(0.99); }
+  .d2-pill {
+    display: inline-block; padding: 3px 9px; border: 1px solid rgba(255,255,255,0.18); border-radius: 999px;
+    font-size: 11px; line-height: 1.4; color: var(--text-muted); white-space: nowrap;
+  }
+  .d2-box {
+    width: 20px; height: 20px; box-sizing: border-box; display: grid; place-items: center;
+    border: 1.5px solid var(--d2-mid); border-radius: 6px; background: transparent; color: #131313;
+  }
+  .d2-week {
+    display: flex; flex-direction: column; justify-content: center; gap: 8px; width: 100%; min-height: 44px;
+    padding: 6px 0; border: none; border-radius: 10px; background: transparent; color: inherit;
+    font: inherit; text-align: left; cursor: pointer;
+  }
+  .d2-week > .d2-split { flex-wrap: wrap; row-gap: 2px; }
+  .d2-week:hover .d2-day-name, .d2-week:hover .d2-num { color: var(--text); }
+
+  #dayPlanCard.d2-dp > .d2-stack { gap: 18px; }
+  .d2-dp h3 { margin: 0; }
+  .d2-dp .dp-head { margin: 0; align-items: flex-start; gap: 12px; }
+  .d2-dp-headl { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .d2-dp .dp-progress { flex: 0 0 auto; padding-top: 1px; font-weight: 400; color: var(--text-muted); }
+  .d2-dp-sec { display: flex; flex-direction: column; gap: 8px; }
+  .d2-dp-hint { margin-top: -4px; font-size: 11.5px; line-height: 1.4; color: var(--text-muted); }
+  .d2-dp .dp-list { gap: 8px; margin: 0; }
+  .d2-dp .dp-empty { padding: 0; }
+  .d2-dp .dp-task {
+    display: flex; align-items: flex-start; gap: 0; min-height: 64px; padding: 12px 6px 12px 2px;
+    border: 1px solid var(--border); border-radius: 14px; background: var(--card);
+  }
+  /* alvo de 44px em volta de cada peça pequena; as margens negativas não deixam a linha crescer */
+  .d2-dp .dp-check {
+    flex: 0 0 44px; width: 44px; height: 44px; margin: -12px 0; padding: 0; display: grid; place-items: center;
+    border: none; border-radius: 12px; background: transparent; color: #131313; cursor: pointer; transition: none;
+  }
+  .d2-dp .dp-task.done .dp-check { background: transparent; border: none; color: #131313; }
+  .d2-dp .dp-task.done .d2-box { background: var(--accent); border-color: var(--accent); }
+  .d2-dp-body { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding-right: 8px; }
+  .d2-dp .dp-text { flex: none; font-size: 14px; line-height: 1.3; color: var(--text); word-break: normal; overflow-wrap: anywhere; }
+  .d2-dp .dp-task.done .dp-text { color: var(--text-muted); text-decoration: line-through; }
+  .d2-dp-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 16px; }
+  .d2-dp-nums {
+    min-width: 0; font-family: var(--d2-mono); font-size: 11.5px; line-height: 1.4;
+    font-variant-numeric: tabular-nums; color: var(--d2-mid);
+  }
+  .d2-dp-nums > span { white-space: nowrap; }
+  .d2-dp .dp-est { font: inherit; color: inherit; }
+  .d2-dp .dp-est.over, .d2-dp-over { color: var(--warn); }
+  .d2-dp .dp-toweek {
+    flex: 0 0 auto; min-width: 44px; height: 44px; margin: -14px 0 -14px auto; padding: 0; display: inline-flex; align-items: center; justify-content: flex-end;
+    border: none; border-radius: 12px; background: transparent; color: inherit; font: inherit; cursor: pointer;
+  }
+  .d2-dp .dp-toweek:hover .d2-pill { color: var(--text); border-color: rgba(255,255,255,0.35); }
+  .d2-dp .dp-play {
+    flex: 0 0 44px; width: 44px; height: 44px; margin: -12px 0; padding: 0; align-self: center; display: grid; place-items: center;
+    border: none; border-radius: 50%; background: transparent; color: var(--d2-mid); font: inherit; cursor: pointer;
+  }
+  .d2-dp .dp-play > span {
+    width: 32px; height: 32px; box-sizing: border-box; padding-left: 2px; display: grid; place-items: center;
+    border: 1px solid var(--border-strong); border-radius: 50%; font-size: 10px; line-height: 1;
+  }
+  .d2-dp .dp-play:hover { color: var(--text); }
+  .d2-dp .dp-play:hover > span { border-color: rgba(255,255,255,0.4); }
+  /* Atrasados: âmbar na moldura, na caixa, no rótulo e na linha mono */
+  .d2-dp-sec.late .d2-blocks-title, .d2-dp-sec.late .d2-num, .d2-dp-sec.late .d2-dp-nums { color: var(--warn); }
+  .d2-dp-sec.late .dp-task { border-color: var(--warn); background: transparent; }
+  .d2-dp-sec.late .d2-box { border-color: var(--warn); }
+  @supports (color: color-mix(in srgb, red 50%, blue)) {
+    .d2-dp-sec.late .dp-task {
+      border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+      background: color-mix(in srgb, var(--warn) 6%, transparent);
+    }
+  }
+  .d2-dp .dp-check:focus-visible, .d2-dp .dp-play:focus-visible, .d2-dp .dp-toweek:focus-visible,
+  .d2-cta:focus-visible, .d2-week:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .d2-dp .dp-check:focus-visible, .d2-dp .dp-play:focus-visible, .d2-dp .dp-toweek:focus-visible { outline-offset: -6px; }
+
+  /* --- Plano semanal com carga (Semestre > 07, e a aba Plano do convidado) ---
+     A tabela/editor do plano não muda. Muda a camada de carga: o resumo (#h2LoadSum) vira um
+     cartão de duas linhas com a legenda logo abaixo, e a linha de carga de cada semana
+     ([data-wkload]) ganha a barra de dois tons em cima do texto. De uso geral:
+       .d2-sum      cartão de linhas rótulo/valor (.d2-card.d2-sum com .d2-split dentro; fio entre as linhas)
+       .d2-key      legenda (amostras <i>, <i class="warn"> e <i class="mark">)
+       .d2-gauge    barra de dois tons com marca: .d2-bar com um ou dois <i> (o 2º .warn) + <b> na marca */
+  .d2-load-sum { margin-top: 16px; gap: 10px; }
+  .d2-load-sum > .d2-day-name { overflow-wrap: anywhere; }
+  .d2-card.d2-sum { display: flex; flex-direction: column; gap: 10px; padding: 13px 16px; border-radius: 14px; }
+  .d2-sum > .d2-split { flex-wrap: wrap; row-gap: 2px; }
+  .d2-sum > .d2-split + .d2-split { padding-top: 10px; border-top: 1px solid var(--border); }
+  .d2-sum-l { min-width: 0; font-size: 13.5px; line-height: 1.4; color: var(--text); }
+  .d2-sum-l.dim { color: var(--d2-mid); }
+  .d2-sum-l > span { white-space: nowrap; color: var(--text-muted); }
+  .d2-sum .d2-num { margin-left: auto; font-size: 12.5px; color: var(--text); }
+  .d2-sum .d2-num.none { color: var(--text-muted); }
+  .d2-sum .d2-num.over { color: var(--warn); }
+  .d2-key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; line-height: 1.4; color: var(--d2-mid); }
+  .d2-key > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+  .d2-key i { flex: 0 0 auto; display: block; width: 14px; height: 6px; border-radius: 3px; background: var(--accent); }
+  .d2-key i.warn { background: var(--warn); }
+  .d2-key i.mark { width: 2px; height: 12px; border-radius: 1px; margin: 0 6px; background: var(--text); }
+  .d2-gauge { position: relative; display: block; padding: 4px 0; }
+  .d2-gauge > .d2-bar { display: flex; gap: 2px; height: 6px; border-radius: 3px; }
+  .d2-gauge > .d2-bar > i { flex: 0 1 auto; min-width: 0; border-radius: 3px; }
+  .d2-gauge > .d2-bar > i.warn { min-width: 3px; background: var(--warn); }
+  .d2-gauge > b {
+    position: absolute; top: 0; bottom: 0; width: 2px; border-radius: 1px;
+    background: var(--text); box-shadow: 0 0 0 1.5px var(--bg);
+  }
+  .d2-load { display: flex; flex-direction: column; gap: 3px; margin: 9px 0 2px; }
+  .d2-load > .wk-load { margin: 0; font: 400 11.5px/1.5 var(--d2-mono); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+  .d2-load > .wk-load.tight { color: var(--text); }
+  .d2-load > .wk-load.over { color: var(--warn); }
+  .d2-load > .wk-load > span { white-space: nowrap; }
+  /* Celular: a coluna dos tópicos tem 280px e só um pedaço dela aparece sem arrastar a tabela.
+     A linha de carga encolhe para o pedaço visível: as duas cores, a marca e os números ficam à
+     vista de primeira (o texto quebra em mais linhas). 248px = o que há à esquerda da célula
+     (margem da página 18 + moldura da tabela 15 + colunas Sem. e Datas ~178 + respiro da célula 10)
+     e à direita (19), com folga. Na aba Plano do convidado a coluna Sem. é 15px mais larga. */
+  #weekPlanBlock { --d2-load-off: 264px; }
+  @media (max-width: 520px) {
+    .d2-load { width: clamp(64px, calc(100vw - var(--d2-load-off, 248px)), 260px); max-width: 100%; }
+  }
 </style>
 </head>
 <body>
@@ -2790,58 +3110,86 @@ window.firebaseConfig = {
       <span id="remoteTimerText"></span>
     </div>
     <div class="xp-top" id="xpTop" style="display:none" role="button" tabindex="0" title="ver detalhes em Hoje"></div>
-    <div class="focus-card" id="focusIdle">
-      <div class="focus-eyebrow">Sessão de foco</div>
-      <div class="parei-prev" id="pareiPrev" style="display:none"></div>
+    <div class="focus-card d2-idle" id="focusIdle">
+      <!-- DESIGN v178 (timer pronto para iniciar). Os blocos #d2Day, #d2Now, #d2Blocks e #d2Anchor
+           são desenhados por d2RenderIdle(); os controles de sempre continuam com os mesmos ids. -->
+      <div class="d2-stack">
+        <div class="d2-day" id="d2Day"></div>
+        <div class="parei-prev" id="pareiPrev" style="display:none"></div>
+        <section class="d2-card d2-now" id="d2Now" aria-label="Bloco escolhido para esta sessão" hidden></section>
 
-      <div class="picker">
-        <button class="picker-arrow" id="durationUp" aria-label="Aumentar"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <div class="picker-num-row"><span class="picker-value" id="durationValue">60</span><span class="picker-label">min</span></div>
-        <button class="picker-arrow" id="durationDown" aria-label="Diminuir"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="d2-set">
+          <div class="d2-row">
+            <span class="d2-row-label">Categoria</span>
+            <button class="category-chip" id="categoryChip" type="button">
+              <span class="cat-dot"></span>
+              <span id="categoryLabel">CFA</span>
+              <span class="chip-arrow">⇄</span>
+            </button>
+          </div>
+          <div class="d2-dur">
+            <span class="d2-row-label" id="d2DurLabel">Duração da sessão</span>
+            <div class="preset-row" role="group" aria-labelledby="d2DurLabel">
+              <button class="preset-pill" data-preset="25" type="button">25</button>
+              <button class="preset-pill" data-preset="50" type="button">50</button>
+              <button class="preset-pill" data-preset="60" type="button">60</button>
+            </div>
+            <span class="d2-row-label d2-row-sub">Ajuste fino</span>
+            <div class="d2-step" role="group" aria-label="Ajuste fino da duração, de 5 em 5 minutos">
+              <button class="d2-step-btn" id="durationDown" type="button" aria-label="Diminuir 5 minutos"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+              <span class="d2-step-val d2-mono" aria-live="polite"><span id="durationValue">60</span> min</span>
+              <button class="d2-step-btn" id="durationUp" type="button" aria-label="Aumentar 5 minutos"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8h10M8 3v10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="d2-go">
+          <button class="btn-primary" id="startBtn">Iniciar sessão</button>
+          <input type="text" class="parei-in" id="pareiIn" maxlength="200" autocomplete="off" placeholder="Onde parei: arquivo, aba, célula, próximo passo" aria-label="Onde parei hoje: arquivo, aba, célula e próximo passo">
+        </div>
+
+        <div class="d2-blocks" id="d2Blocks" role="group" aria-label="Em qual bloco do plano vai esta sessão" hidden></div>
+        <!-- O <select> continua no DOM, refeito por renderTagPick e com o change funcionando; quando
+             a lista acima está desenhada ele some pela classe .d2-off (nunca por style inline). -->
+        <select class="tag-pick" id="tagPick" style="display:none" aria-label="Em qual entrega do plano vai esta sessão"></select>
+        <div class="d2-quote" id="d2Anchor" hidden></div>
       </div>
-
-      <div class="preset-row">
-        <button class="preset-pill" data-preset="25" type="button">25</button>
-        <button class="preset-pill" data-preset="50" type="button">50</button>
-        <button class="preset-pill" data-preset="60" type="button">60</button>
-      </div>
-
-      <button class="category-chip" id="categoryChip" type="button">
-        <span class="cat-dot"></span>
-        <span id="categoryLabel">CFA</span>
-        <span class="chip-arrow">⇄</span>
-      </button>
-
-      <select class="tag-pick" id="tagPick" style="display:none" aria-label="Em qual entrega do plano vai esta sessão"></select>
-
-      <button class="btn-primary" id="startBtn">Iniciar sessão</button>
-      <input type="text" class="parei-in" id="pareiIn" maxlength="200" autocomplete="off" placeholder="Onde parei: arquivo, aba, célula, próximo passo" aria-label="Onde parei hoje: arquivo, aba, célula e próximo passo">
     </div>
 
-    <div class="focus-card" id="focusRunning" style="display:none">
-      <div class="running-cat-row"><span class="cat-dot"></span><span class="running-cat" id="runningCat">CFA</span></div>
-      <div class="timer-ring-container">
-        <div class="ring-glow"></div>
-        <svg class="timer-ring" viewBox="0 0 200 200">
-          <defs>
-            <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stop-color="#f2f2f0"/>
-              <stop offset="100%" stop-color="#c9c9c5"/>
-            </linearGradient>
-          </defs>
-          <circle class="ring-bg" cx="100" cy="100" r="90"/>
-          <circle class="ring-progress" id="ringProgress" cx="100" cy="100" r="90"/>
-        </svg>
-        <div class="timer-center">
-          <div class="timer-display" id="display">60:00</div>
+    <div class="focus-card d2-run" id="focusRunning" style="display:none">
+      <!-- DESIGN v178 (sessão em andamento). #d2RunDay, #d2RunState, #d2RunBlock e #d2RunNext são
+           desenhados por d2RunPlan()/d2RunPaint(); o anel, o relógio e os controles seguem com os
+           mesmos ids. #runningSub saiu de dentro do anel e virou a linha de apoio logo abaixo. -->
+      <div class="d2-stack">
+        <div class="d2-day" id="d2RunDay" hidden></div>
+        <section class="d2-card d2-run-card" aria-label="Sessão em andamento">
+          <div class="running-cat-row d2-eyebrow"><span class="d2-run-state" id="d2RunState">Em foco</span><span aria-hidden="true">·</span><span class="running-cat" id="runningCat">CFA</span></div>
+          <div class="timer-ring-container">
+            <div class="ring-glow"></div>
+            <svg class="timer-ring" viewBox="0 0 200 200">
+              <defs>
+                <linearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#f2f2f0"/>
+                  <stop offset="100%" stop-color="#c9c9c5"/>
+                </linearGradient>
+              </defs>
+              <circle class="ring-bg" cx="100" cy="100" r="90"/>
+              <circle class="ring-progress" id="ringProgress" cx="100" cy="100" r="90"/>
+            </svg>
+            <div class="timer-center">
+              <div class="timer-display" id="display">60:00</div>
+            </div>
+          </div>
           <div class="timer-sub" id="runningSub"></div>
+          <div class="d2-run-block" id="d2RunBlock" hidden></div>
+        </section>
+        <div class="controls">
+          <button class="btn btn-pause" id="pauseBtn" type="button">Pausar</button>
+          <button class="btn btn-stop" id="stopBtn" type="button">Parar</button>
         </div>
+        <div class="d2-split d2-run-next" id="d2RunNext" hidden></div>
+        <button class="btn btn-pip" id="pipBtn" type="button" style="display:none">Modo flutuante</button>
       </div>
-      <div class="controls">
-        <button class="btn btn-pause" id="pauseBtn">Pausar</button>
-        <button class="btn btn-stop" id="stopBtn">Parar</button>
-      </div>
-      <button class="btn btn-pip" id="pipBtn" style="display:none">Modo flutuante</button>
     </div>
 
     <div class="today-card">
@@ -3025,7 +3373,8 @@ window.firebaseConfig = {
 
     <div class="plan-today-card" id="planTodayCard"></div>
 
-    <div class="tasks-card" id="dayPlanCard" style="display:none"></div>
+    <!-- DESIGN v178 (plano de hoje): desenhado por renderDayPlan(); .d2-dp só reveste as classes dp- -->
+    <div class="tasks-card d2-dp" id="dayPlanCard" style="display:none"></div>
 
     <div class="tasks-card" id="tasksCard"></div>
 
@@ -3685,6 +4034,7 @@ function setDurationMinutes(mins) {
   mins = Math.max(5, Math.min(240, mins));
   durationValue.textContent = mins;
   setDuration(mins * 60 * 1000);
+  d2SyncDuration(); // pílulas e rótulo do botão principal ("Iniciar N min") acompanham
 }
 $('#durationUp').addEventListener('click', () => {
   if (state.running) return;
@@ -3698,7 +4048,22 @@ $('#durationDown').addEventListener('click', () => {
 // Presets rápidos (25/50/60) — parte do redesign
 function refreshPresetPills() {
   const cur = parseInt(durationValue.textContent);
-  document.querySelectorAll('.preset-pill').forEach(b => b.classList.toggle('active', parseInt(b.dataset.preset) === cur));
+  document.querySelectorAll('.preset-pill').forEach(b => {
+    const on = parseInt(b.dataset.preset) === cur;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  });
+}
+// DESIGN v178: o botão principal mostra a duração ("Iniciar 60 min"). Lê o ESTADO (não o
+// texto do seletor) e é chamado em todo ponto que troca a duração: seletor, pílulas,
+// atalho ?quickstart, restore e adoção de sessão remota. Não roda por tick.
+function d2SyncDuration() {
+  try { refreshPresetPills(); } catch {}
+  const b = document.getElementById('startBtn');
+  if (!b) return;
+  const m = Math.round((Number(state.durationMs) || 0) / 60000);
+  const txt = m > 0 ? `Iniciar ${m} min` : 'Iniciar sessão';
+  if (b.textContent !== txt) b.textContent = txt;
 }
 document.querySelectorAll('.preset-pill').forEach(b => b.addEventListener('click', () => {
   if (state.running) return;
@@ -3722,6 +4087,7 @@ function updateDisplay() {
   const mm = Math.floor(totalSec / 60).toString().padStart(2, '0');
   const ss = (totalSec % 60).toString().padStart(2, '0');
   display.textContent = `${mm}:${ss}`;
+  display.classList.toggle('d2-long', mm.length > 2); // 100 min ou mais: 6 caracteres não cabem no anel com o corpo de 5
   document.title = state.running ? `${mm}:${ss} • Timer` : 'Timer de Sessões';
   const ring = document.getElementById('ringProgress');
   if (ring && state.durationMs > 0) {
@@ -3731,12 +4097,10 @@ function updateDisplay() {
     // Pulsa nos últimos 60 segundos pra dar urgência
     ring.classList.toggle('urgent', !state.paused && state.remainingMs > 0 && state.remainingMs <= 60000);
   }
-  const sub = document.getElementById('runningSub');
-  if (sub && state.durationMs > 0) {
-    const totalMin = Math.round(state.durationMs / 60000);
-    const pct = Math.round((1 - Math.max(0, Math.min(1, state.remainingMs / state.durationMs))) * 100);
-    sub.textContent = `de ${totalMin} min · ${pct}%`;
-  }
+  // DESIGN v178: a linha de apoio (#runningSub: "de 60 min · termina às 10h12"), o bloco em foco
+  // e a linha do dia saem de d2RunTick, que tem throttle próprio (window._d2RunAt, pelo mesmo
+  // motivo de TDZ do xpTopTick): por tick ele só compara uma chave curta.
+  if (state.running && typeof d2RunTick === 'function') d2RunTick();
   syncPip();
 }
 
@@ -3864,6 +4228,7 @@ startBtn.addEventListener('click', () => {
   pauseBtn.classList.remove('btn-resume');
   pauseBtn.classList.add('btn-pause');
   display.classList.remove('paused');
+  try { d2RunSync(true); } catch {} // DESIGN v178: bloco em foco, "Depois" e linha de apoio já no 1º quadro
   openSegment();
   requestWakeLock();
   syncPip();
@@ -3898,6 +4263,8 @@ pauseBtn.addEventListener('click', () => {
     closeSegment();
     syncWakeLock();
   }
+  // DESIGN v178: pausar só repinta ("pausado" no lugar da hora); retomar relê o plano uma vez
+  try { d2RunSync(!state.paused); } catch {}
   syncPip();
   updatePipMediaState();
   persistTimerState();
@@ -3947,6 +4314,7 @@ function finishSession(completed, opts = {}) {
   // Volta pra view inicial
   $('#focusRunning').style.display = 'none';
   $('#focusIdle').style.display = 'block';
+  try { d2RunClear(); } catch {} // DESIGN v178: o bloco em foco some junto com a sessão
   syncWakeLock();
   updateDisplay();
   updatePipMediaState();
@@ -3954,6 +4322,7 @@ function finishSession(completed, opts = {}) {
   state.subcategory = loadSelectedSubcategory();
   updateCategoryLabel();
   renderToday();
+  try { d2DpAfterSession(); } catch {} // DESIGN v178: plano de hoje acompanha o fim da sessão (real do bloco, "Iniciar próximo bloco")
   if (typeof checkNewRecords === 'function') checkNewRecords();
   if (typeof renderGoals === 'function') renderGoals();
   if (typeof renderBurndown === 'function') renderBurndown();
@@ -4743,6 +5112,8 @@ function renderToday() {
   renderExecStrip();
   renderXpLine();
   try { checkLevelUp(); } catch {}
+  // DESIGN v178: a linha do dia e o real do bloco na tela do timer leem o mesmo histórico
+  try { if (typeof d2RenderIdle === 'function') d2RenderIdle(); } catch {}
   const history = loadHistory();
   const today = dateKey(new Date());
   const day = history[today] || {};
@@ -5992,6 +6363,7 @@ function restoreTimerState() {
   $('#runningCat').textContent = state.subcategory ? `${state.category} · ${state.subcategory}` : state.category;
   updateCategoryLabel();
   durationValue.textContent = String(Math.round(state.durationMs / 60000));
+  d2SyncDuration();
 
   if (saved.paused) {
     display.classList.add('paused');
@@ -6006,6 +6378,7 @@ function restoreTimerState() {
     pauseBtn.classList.add('btn-pause');
     requestWakeLock();
   }
+  try { d2RunSync(true); } catch {} // DESIGN v178: sessão restaurada no boot entra com o bloco em foco
   updateDisplay();
   updatePipMediaState();
 }
@@ -7328,11 +7701,13 @@ function applyRemoteTimer(rt) {
     $('#focusRunning').style.display = 'block';
     $('#runningCat').textContent = state.subcategory ? `${state.category} · ${state.subcategory}` : state.category;
     durationValue.textContent = String(Math.round(state.durationMs / 60000));
+    d2SyncDuration();
     display.classList.toggle('paused', state.paused);
     pauseBtn.textContent = state.paused ? 'Retomar' : 'Pausar';
     pauseBtn.classList.toggle('btn-resume', state.paused);
     pauseBtn.classList.toggle('btn-pause', !state.paused);
     if (!state.paused) requestWakeLock();
+    try { d2RunSync(true); } catch {} // DESIGN v178: sessão adotada de outro aparelho entra com o bloco em foco
     updateDisplay();
     updatePipMediaState();
     persistTimerState(); // triggerSync no-opa aqui (isApplyingRemote) — só grava a cópia local
@@ -8092,7 +8467,7 @@ function h2DayPlanEntries(opts) {
     else if (!exp && def !== todayK) out.pool.push({ slug, text, done, n: x.n });
     // dia explícito que JÁ PASSOU e segue aberto: atrasado (antes sumia do card e só
     // aparecia no calendário — num plano com bloco por dia, o atraso ficava invisível)
-    else if (exp && exp < todayK && !done) out.late.push({ slug, text, done, n: x.n });
+    else if (exp && exp < todayK && !done) out.late.push({ slug, text, done, n: x.n, day: exp }); // day = dia de origem (o card mostra)
     else if (exp && exp > todayK && !done) out.ahead.push({ slug, text, done, n: x.n }); // só o seletor de etiqueta usa
     // com dia explícito num dia FUTURO: agendado — mora no calendário
   };
@@ -8109,9 +8484,14 @@ function h2DayPlanEntries(opts) {
   for (const px of H2_WEEKPLAN) {
     if (!(px.n < x.n && px.n >= x.n - 3) || D['wk_' + px.n]) continue;
     const rawP = D['wkw_' + px.n] != null ? D['wkw_' + px.n] : px.w;
+    const defP = h2WeekDefaultDay(px);
     for (const t of h2WkTopics(rawP)) {
       const kk = h2TopicKey(px.n, t);
-      if (!D[kk]) latePrev.push({ slug: 't' + kk.slice(kk.lastIndexOf('_') + 1), text: t, done: false, n: px.n });
+      if (D[kk]) continue;
+      const slugP = 't' + kk.slice(kk.lastIndexOf('_') + 1);
+      // dia de origem: o marcado na semana dele (mesma regra de validade do add) ou o padrão dela
+      const expP = D[h2PlanCalKey(px.n, slugP)];
+      latePrev.push({ slug: slugP, text: t, done: false, n: px.n, day: (expP && expP >= px.s && expP <= h2AddDays(px.s, 6)) ? expP : defP });
     }
   }
   out.late = latePrev.concat(out.late);
@@ -8124,35 +8504,108 @@ function renderDayPlan() {
   if (typeof renderParei === 'function') { try { renderParei(); } catch {} }
   const E = h2DayPlanEntries({ wknd: true });
   if (!E || !E.inWindow) { c.style.display = 'none'; c.innerHTML = ''; return; }
-  const doneN = E.today.filter(e => e.done).length;
-  const row = (e, where) => `
-    <div class="dp-task${e.done ? ' done' : ''}" data-dpslug="${e.slug}" data-dpn="${e.n || E.n}">
-      <button class="dp-check" data-dpact="toggle" aria-label="Concluir">${e.done ? '✓' : ''}</button>
-      <span class="dp-text">${escapeHtml(h2TopicSplit(e.text).txt)}</span>${h2DpEstHtml(e.text)}
-      ${!e.done ? '<button class="dp-play" data-dpact="play" title="Iniciar sessão de foco nesta entrega (etiqueta a sessão)">▶</button>' : ''}
-      ${where === 'today'
-        ? '<button class="dp-toweek" data-dpact="unday" title="Tirar do dia — volta pro dia padrão da semana (sexta)">tirar</button>'
-        : ((where === 'late' && Number(e.n) !== Number(E.n)) ? `<span class="dp-est">sem ${e.n}</span>` : '<button class="dp-toweek" data-dpact="today" title="Trazer esta entrada pra hoje">→ hoje</button>')}
-    </div>`;
-  c.style.display = '';
-  c.innerHTML = `
-    <div class="dp-head">
-      <div class="dp-title">Plano de hoje</div>
-      <div style="display:flex;gap:12px;align-items:center">
-        ${(() => { const s = execScoreToday(); const w = execWeekAvg(); return (s != null || w != null) ? `<div class="dp-progress" title="Índice de execução: horas entregues vs alvo + itens do dia (0–100)">${s != null ? 'exec ' + s : ''}${s != null && w != null ? ' · ' : ''}${w != null ? 'sem ' + w : ''}</div>` : ''; })()}
-        ${(() => { const eh = E.today.filter(e => !e.done).reduce((a, e) => a + h2TopicSplit(e.text).est, 0); return eh > 0 ? `<div class="dp-progress" title="Horas estimadas nas entregas abertas de hoje">~${h2FmtH(eh)} a fazer</div>` : ''; })()}
-        ${E.today.length ? `<div class="dp-progress${doneN === E.today.length ? ' all' : ''}">${doneN}/${E.today.length} ✓</div>` : ''}
+  // DESIGN v178 (Claude Design "Hoje"): dia + três azulejos, Atrasados em âmbar, blocos em cartões
+  // com a linha mono "real de ~estimado", "Iniciar próximo bloco" e a faixa da semana no rodapé.
+  // As ações de cada linha ([data-dpact]) e os atributos data-dpslug / data-dpn são os de sempre.
+  const M = d2DpModel(E);
+  const late = E.late || [];
+  // Atrasados vêm antes de Hoje (como no desenho), mas a lista não pode enterrar o dia: com mais
+  // de D2_LATE_MAX + 1 atrasados, aparecem os D2_LATE_MAX mais antigos e o resto fica atrás de
+  // "Mostrar mais". Aberto/fechado é só memória da aba (window._d2LateOpen): nada é gravado.
+  const D2_LATE_MAX = 3;
+  const lateOpen = !!window._d2LateOpen;
+  const lateLonga = late.length > D2_LATE_MAX + 1;
+  const lateShown = (lateLonga && !lateOpen) ? late.slice(0, D2_LATE_MAX) : late;
+  // re-render (marcar feito, mover de dia) devolve o foco à mesma linha: quem usa teclado não perde o lugar
+  const ae = document.activeElement;
+  let foco = null;
+  if (ae && c.contains(ae)) {
+    const rw = ae.closest('[data-dpslug]');
+    foco = rw ? { slug: rw.dataset.dpslug, n: rw.dataset.dpn, act: ae.dataset.dpact || '' } : (ae.id ? { id: ae.id } : null);
+  }
+  const CHECK = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 5 8.7 9.5 3.6"/></svg>';
+  const row = (e, where) => {
+    const r = M.of(e), nRow = e.n || E.n;
+    const outra = where === 'late' && Number(nRow) !== Number(E.n); // atrasado de outra semana: o dia é o da semana dele
+    const txt = escapeHtml(r.txt);
+    // linha mono: "real de ~estimado"; no atrasado, mais a origem (semana, se for outra, e o dia) e o estouro
+    const partes = [h2DpEstHtml(e.text, r)];
+    if (where === 'late') {
+      if (outra) partes.push(`<span>sem ${nRow}</span>`);
+      const dia = e.day ? d2DpDayTxt(e.day, E.todayK) : '';
+      if (dia) partes.push(`<span>${dia}</span>`);
+      if (r.overMs >= 60000) partes.push(`<span class="d2-dp-over">passou ${d2DpOverTxt(r.overMs)}</span>`);
+    }
+    const nums = partes.filter(Boolean).join('&nbsp;· '); // o ponto fica preso ao pedaço anterior: a quebra de linha nunca começa com ele
+    const mover = where === 'today'
+      ? '<button type="button" class="dp-toweek" data-dpact="unday" title="Tirar do dia — volta pro dia padrão da semana (sexta)"><span class="d2-pill">tirar</span></button>'
+      : (outra ? '' : '<button type="button" class="dp-toweek" data-dpact="today" title="Trazer esta entrada pra hoje"><span class="d2-pill">→ hoje</span></button>');
+    return `
+    <div class="dp-task${e.done ? ' done' : ''}" data-dpslug="${e.slug}" data-dpn="${nRow}">
+      <button type="button" class="dp-check" data-dpact="toggle" aria-pressed="${e.done ? 'true' : 'false'}" aria-label="Concluir: ${txt}"><span class="d2-box" aria-hidden="true">${e.done ? CHECK : ''}</span></button>
+      <div class="d2-dp-body">
+        <span class="dp-text">${txt}</span>
+        <div class="d2-dp-meta"><span class="d2-dp-nums">${nums}</span>${mover}</div>
       </div>
+      ${!e.done ? `<button type="button" class="dp-play" data-dpact="play" title="Iniciar sessão de foco nesta entrega (etiqueta a sessão)" aria-label="Iniciar sessão: ${txt}"><span aria-hidden="true">▶</span></button>` : ''}
+    </div>`;
+  };
+  const secHead = (titulo, lista, dica) => {
+    const est = lista.reduce((a, e) => a + M.of(e).est, 0), n = lista.length;
+    return `<div class="d2-split"${dica ? ` title="${dica}"` : ''}><h3 class="d2-blocks-title">${titulo}</h3>${n ? `<span class="d2-num">${n} ${n === 1 ? 'bloco' : 'blocos'}${est > 0 ? ` · ${h2FmtH(est)} ${est === 1 ? 'estimada' : 'estimadas'}` : ''}</span>` : ''}</div>`;
+  };
+  const exec = (() => { const s = execScoreToday(); const w = execWeekAvg(); return (s != null || w != null) ? `<div class="dp-progress d2-num" title="Índice de execução: horas entregues vs alvo + itens do dia (0–100)">${s != null ? 'exec ' + s : ''}${s != null && w != null ? ' · ' : ''}${w != null ? 'sem ' + w : ''}</div>` : ''; })();
+  // A fazer: o que falta nos blocos abertos de HOJE (estimativa menos o real de cada um). Os
+  // atrasados têm o total deles no cabeçalho da seção: somar aqui punha "~54h" ao lado de "Meta 8h".
+  const todoTxt = M.todoEst ? '~' + h2FmtH(M.todoMs / 3600000) : ((!M.abertos && M.totalN) ? '0h' : '—');
+  const proximo = E.today.find(e => !e.done); // "Iniciar próximo bloco" = ▶ do primeiro bloco aberto de hoje
+  c.style.display = '';
+  c.innerHTML = `<div class="d2-stack">
+    <div class="dp-head">
+      <div class="d2-dp-headl"><div class="d2-day-name">${M.label}</div><div class="dp-title">Plano de hoje</div></div>
+      ${exec}
     </div>
-    <div class="dp-list">${E.today.length ? E.today.map(e => row(e, 'today')).join('') : '<div class="dp-empty">Nada puxado pra hoje ainda — traga do pool abaixo, ou arraste no calendário.</div>'}</div>
-    ${E.late.length ? `<div class="tasks-sec tasks-sec-gap">
-      <div class="tasks-sec-title">Atrasados <span class="tasks-count">${E.late.length}</span><span class="bk-hint">dia marcado já passou</span></div>
-      <div class="dp-list">${E.late.map(e => row(e, 'late')).join('')}</div>
-    </div>` : ''}
-    ${E.pool.length ? `<div class="tasks-sec tasks-sec-gap">
-      <div class="tasks-sec-title">Sem dia nesta semana <span class="tasks-count">${E.pool.length}</span><span class="bk-hint">sem ação, caem na sexta</span></div>
+    <div class="d2-tiles">
+      <div class="d2-tile" data-d2tile="todo" title="O que falta nos blocos abertos de hoje: estimativa de cada um menos o tempo já gasto nele. Os atrasados somam à parte, no cabeçalho deles"><div class="d2-eyebrow">A fazer</div><div class="d2-tile-val${todoTxt === '—' ? ' none' : ''}">${todoTxt}</div></div>
+      <div class="d2-tile" data-d2tile="done" title="Blocos de hoje concluídos"><div class="d2-eyebrow">Concluído</div><div class="d2-tile-val${M.totalN ? (M.doneN === M.totalN ? ' all' : '') : ' none'}">${M.totalN ? `${M.doneN} de ${M.totalN}` : '—'}</div></div>
+      <div class="d2-tile" data-d2tile="meta" title="${M.targetMs > 0 ? 'Meta de hoje pela grade de horas-alvo' : 'Hoje não tem meta na grade de horas-alvo'}"><div class="d2-eyebrow">Meta</div><div class="d2-tile-val${M.targetMs > 0 ? '' : ' none'}">${M.targetMs > 0 ? d2HmShort(M.targetMs) : '—'}</div></div>
+    </div>
+    ${late.length ? `<section class="d2-dp-sec late" data-d2sec="late">
+      ${secHead('Atrasados', late, 'Dia marcado já passou, ou tópico aberto de uma das 3 semanas anteriores')}
+      <div class="dp-list">${lateShown.map(e => row(e, 'late')).join('')}</div>
+      ${lateLonga ? `<button type="button" class="d2-more" id="d2LateMore" data-d2late="1" aria-expanded="${lateOpen ? 'true' : 'false'}">${lateOpen ? 'Mostrar menos' : 'Mostrar mais ' + (late.length - lateShown.length) + ' atrasados'}</button>` : ''}
+    </section>` : ''}
+    <section class="d2-dp-sec" data-d2sec="today">
+      ${secHead('Hoje', E.today)}
+      ${E.today.length ? `<div class="dp-list">${E.today.map(e => row(e, 'today')).join('')}</div>` : '<div class="dp-empty">Nada puxado pra hoje ainda — traga do pool abaixo, ou arraste no calendário.</div>'}
+    </section>
+    ${proximo ? `<button type="button" class="d2-cta" id="d2DpGo" data-d2go="1" title="${escapeHtml(M.of(proximo).txt)}"${state.running ? ' hidden' : ''}>Iniciar próximo bloco</button>` : ''}
+    ${E.pool.length ? `<section class="d2-dp-sec" data-d2sec="pool">
+      ${secHead('Sem dia nesta semana', E.pool)}
+      <div class="d2-dp-hint">sem ação, caem na sexta</div>
       <div class="dp-list">${E.pool.map(e => row(e, 'pool')).join('')}</div>
-    </div>` : ''}`;
+    </section>` : ''}
+    ${d2WeekStripHtml(E.n)}
+  </div>`;
+  if (foco) {
+    let alvo = null;
+    if (foco.id) alvo = document.getElementById(foco.id);
+    else {
+      const rw = [...c.querySelectorAll('[data-dpslug]')].find(x => x.dataset.dpslug === foco.slug && x.dataset.dpn === foco.n);
+      alvo = rw ? ((foco.act && rw.querySelector(`[data-dpact="${foco.act}"]`)) || rw.querySelector('.dp-check')) : null;
+    }
+    if (alvo && c.contains(alvo) && !alvo.hidden) { try { alvo.focus({ preventScroll: true }); } catch {} }
+  }
+  // "Iniciar próximo bloco": o mesmo caminho do ▶ do primeiro bloco aberto de hoje (clica nele)
+  const go = c.querySelector('[data-d2go]');
+  if (go) go.addEventListener('click', () => {
+    const p = c.querySelector('[data-d2sec="today"] .dp-task:not(.done) [data-dpact="play"]');
+    if (p) p.click();
+  });
+  const wkBtn = c.querySelector('[data-d2week]');
+  if (wkBtn) wkBtn.addEventListener('click', () => d2OpenWeekPlan(Number(wkBtn.dataset.d2week)));
+  const lateBtn = c.querySelector('[data-d2late]');
+  if (lateBtn) lateBtn.addEventListener('click', () => { window._d2LateOpen = !window._d2LateOpen; renderDayPlan(); });
   c.querySelectorAll('[data-dpact]').forEach(btn => btn.addEventListener('click', () => {
     const slug = btn.closest('[data-dpslug]').dataset.dpslug;
     const act = btn.dataset.dpact;
@@ -8184,6 +8637,111 @@ function renderDayPlan() {
     if (typeof refreshWeekPlanSafe === 'function') refreshWeekPlanSafe();
     if (typeof renderTasks === 'function' && !(typeof isEditingField === 'function' && isEditingField())) renderTasks();
   }));
+}
+
+// ===== DESIGN v178: plano de hoje (Claude Design "Hoje"), peças do card =====
+// Tudo DERIVADO do plano, das sessões etiquetadas e do histórico: nada aqui grava. Nada disto
+// roda por tick, fora o d2DpGoSync (um getElementById, sem ler o plano).
+function d2DayLabel(d) { // "Sáb 26 dez" (listas locais: PT_MONTHS_ABBR é const declarado mais abaixo)
+  const WD = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const MO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  return `${WD[d.getDay()]} ${d.getDate()} ${MO[d.getMonth()]}`;
+}
+// Modelo do card: UMA leitura das horas por etiqueta e dos textos repetidos para todas as linhas
+// (o chip antigo relia o plano inteiro a cada linha) e os três números do cabeçalho.
+//   of(e) → { txt, est (h), realMs, overMs (quanto o real passou da estimativa), leftMs (o que falta) }
+function d2DpModel(E) {
+  const hours = h2TagHours();
+  let dup = null;
+  try { dup = h2DupTags(); } catch {} // texto repetido no plano = recorrente: o real não é de uma linha só
+  const memo = new Map();
+  const of = (e) => {
+    let r = memo.get(e);
+    if (r) return r;
+    const sp = h2TopicSplit(e.text), tag = h2TopicTag(e.text);
+    const realMs = (dup && dup.has(tag)) ? 0 : (hours[tag] || 0);
+    const estMs = sp.est * 3600000;
+    r = { txt: sp.txt, est: sp.est, realMs,
+      overMs: sp.est > 0 ? Math.max(0, realMs - estMs) : 0,
+      leftMs: (!e.done && sp.est > 0) ? Math.max(0, estMs - realMs) : 0 }; // nunca negativo: estouro de um bloco não abate os outros
+    memo.set(e, r);
+    return r;
+  };
+  const abertos = E.today.filter(e => !e.done); // só hoje: os atrasados somam no cabeçalho da seção deles
+  const now = new Date();
+  let targetMs = 0;
+  try { targetMs = dayTargetMs(now, loadWeekPlan()) || 0; } catch {}
+  return { of, label: d2DayLabel(now), targetMs,
+    todoMs: abertos.reduce((a, e) => a + of(e).leftMs, 0),   // A fazer
+    todoEst: abertos.some(e => of(e).est > 0),               // há bloco aberto com estimativa?
+    abertos: abertos.length,
+    doneN: E.today.filter(e => e.done).length, totalN: E.today.length };
+}
+function d2DpDayTxt(dk, todayK) { // "qui 24" (com o mês quando não é o de hoje)
+  const WD = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+  const MO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const d = new Date(String(dk) + 'T12:00:00');
+  if (isNaN(d.getTime())) return '';
+  return `${WD[d.getDay()]} ${d.getDate()}` + (String(dk).slice(0, 7) !== String(todayK || '').slice(0, 7) ? ' ' + MO[d.getMonth()] : '');
+}
+function d2DpOverTxt(ms) { // "40 min", "1h20", "2h"
+  const m = Math.round(ms / 60000);
+  return m < 60 ? m + ' min' : d2HmShort(m * 60000);
+}
+// Faixa da semana do plano: "Semana N · dd a dd mmm" + "feito Xh de Yh" (horas de foco de segunda a
+// domingo contra a meta da grade na semana, feriado descontado) e barra fina. É um <button>.
+function d2WeekStripHtml(n) {
+  const x = H2_WEEKPLAN.find(w => w.n === n);
+  if (!x) return '';
+  const MO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const H = loadHistory();
+  let ms = 0;
+  for (let i = 0; i < 7; i++) { const day = H[h2AddDays(x.s, i)]; if (day) for (const ct in day) ms += Number(day[ct]) || 0; }
+  let metaMs = 0;
+  try { metaMs = (h2WeekTargetH(x) || 0) * 3600000; } catch {}
+  const s = new Date(x.s + 'T12:00:00'), e = new Date(x.e + 'T12:00:00');
+  const datas = s.getMonth() === e.getMonth()
+    ? `${s.getDate()} a ${e.getDate()} ${MO[e.getMonth()]}`
+    : `${s.getDate()} ${MO[s.getMonth()]} a ${e.getDate()} ${MO[e.getMonth()]}`;
+  const num = `feito ${d2Hm(ms)}` + (metaMs > 0 ? ` de ${d2HmShort(metaMs)}` : '');
+  const pct = metaMs > 0 ? Math.round(Math.min(1, ms / metaMs) * 100) : 0;
+  return `<button type="button" class="d2-week" data-d2week="${x.n}" title="Abrir o plano semanal">`
+    + `<span class="d2-split"><span class="d2-day-name">Semana ${x.n} · ${datas}</span><span class="d2-num">${num}</span></span>`
+    + (metaMs > 0 ? `<span class="d2-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : '')
+    + '</button>';
+}
+// Toque na faixa: dono vai para Semestre > Plano semanal; convidado (sem a aba Semestre) rola até
+// o bloco do plano na própria aba. Só navegação: a seção aberta do Semestre é preferência local.
+function d2OpenWeekPlan(n) {
+  const linha = (root) => (root && n) ? root.querySelector(`tr[data-h2wk="${n}"]`) : null;
+  // Rola só a PÁGINA, só na vertical, pelo topo do alvo: scrollIntoView na <tr> rolava também a
+  // moldura horizontal da tabela (14 px) e, com block 'center', escondia o topo de uma linha alta.
+  const rola = (el) => { if (!el) return; const y = Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY) - 12); try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch { window.scrollTo(0, y); } };
+  const tb = document.querySelector('.tab[data-panel="semestre"]');
+  if (h2IsOwner() && tb && tb.style.display !== 'none') {
+    h2Active = 'plano';
+    try { localStorage.setItem('timerH2Tab', 'plano'); } catch {}
+    tb.click(); // o clique da aba chama renderH2(): subnav + seção 07
+    const cont = document.getElementById('h2Content');
+    rola(linha(cont) || document.getElementById('h2Subnav'));
+    return;
+  }
+  const blk = document.getElementById('weekPlanBlock');
+  if (!blk) return;
+  if (!blk.innerHTML && typeof renderWeekPlan === 'function') { try { renderWeekPlan(); } catch {} }
+  rola(linha(blk) || blk);
+}
+// Sessão começou ou terminou com o card na tela: o "Iniciar próximo bloco" some/volta sem reler o plano
+function d2DpGoSync() {
+  const b = document.getElementById('d2DpGo');
+  if (b) b.hidden = !!state.running;
+}
+// Fim de sessão: com a aba Plano aberta, o card é refeito (o real do bloco mudou); fora dela,
+// basta o botão (a aba refaz tudo ao ser aberta)
+function d2DpAfterSession() {
+  const pp = document.getElementById('plano-panel');
+  if (pp && pp.classList.contains('active') && !(typeof isEditingField === 'function' && isEditingField())) renderDayPlan();
+  else d2DpGoSync();
 }
 
 // ===== Etiqueta da sessão (v173): "Em quê?" na tela do timer =====
@@ -8218,16 +8776,21 @@ function renderTagPick() {
   if (!sel) return;
   if (document.activeElement === sel) return; // lista aberta: não reconstrói embaixo do dedo
   const opts = h2TagOptions();
-  if (!opts.length) { sel.style.display = 'none'; sel.innerHTML = ''; return; }
-  let cur = '';
-  try { cur = localStorage.getItem('timerTagPick') || ''; } catch {}
-  const has = opts.some(o => o.tag === cur);
-  const grp = (g) => {
-    const l = opts.filter(o => o.grp === g);
-    return l.length ? `<optgroup label="${g}">${l.map(o => `<option value="${escapeHtml(o.tag)}"${o.tag === cur ? ' selected' : ''}>${escapeHtml(o.tag.length > 60 ? o.tag.slice(0, 59) + '…' : o.tag)}${o.est ? ' · ~' + h2FmtH(o.est) : ''}</option>`).join('')}</optgroup>` : '';
-  };
-  sel.innerHTML = `<option value=""${has ? '' : ' selected'}>Em quê? — sem etiqueta</option>` + grp('Hoje') + grp('Atrasados') + grp('Semana');
-  sel.style.display = '';
+  if (!opts.length) { sel.style.display = 'none'; sel.innerHTML = ''; }
+  else {
+    let cur = '';
+    try { cur = localStorage.getItem('timerTagPick') || ''; } catch {}
+    const has = opts.some(o => o.tag === cur);
+    const grp = (g) => {
+      const l = opts.filter(o => o.grp === g);
+      return l.length ? `<optgroup label="${g}">${l.map(o => `<option value="${escapeHtml(o.tag)}"${o.tag === cur ? ' selected' : ''}>${escapeHtml(o.tag.length > 60 ? o.tag.slice(0, 59) + '…' : o.tag)}${o.est ? ' · ~' + h2FmtH(o.est) : ''}</option>`).join('')}</optgroup>` : '';
+    };
+    sel.innerHTML = `<option value=""${has ? '' : ' selected'}>Em quê? — sem etiqueta</option>` + grp('Hoje') + grp('Atrasados') + grp('Semana');
+    sel.style.display = '';
+  }
+  // DESIGN v178: a lista de blocos, o cartão AGORA e a linha do dia saem das mesmas opções
+  // (se o desenho falhar, o <select> acima continua à vista: a classe .d2-off só entra no fim)
+  try { d2RenderIdle(opts); } catch { sel.classList.remove('d2-off'); }
 }
 document.addEventListener('change', (ev) => {
   if (ev.target && ev.target.id === 'tagPick') {
@@ -8236,6 +8799,295 @@ document.addEventListener('change', (ev) => {
     renderTagPick(); // valida a escolha contra o plano de agora (opção velha volta pra "sem etiqueta" na frente do usuário)
   }
 });
+
+// ===== DESIGN v178: tela do timer pronto para iniciar (Claude Design "Main") =====
+// Linha do dia com barra segmentada, cartão AGORA, lista de blocos no lugar do <select> e
+// âncora da semana. É tudo DERIVADO: nada aqui grava no doc h2Plan, e a escolha do bloco segue
+// sendo a preferência LOCAL timerTagPick. Não é chamado por tick (updateDisplay não passa aqui).
+// d2Hm / d2HmShort / d2DayModel / d2DayLineHtml / d2MeterHtml servem também às outras telas d2.
+function d2Hm(ms) { // 0h00, 0h36, 1h36 (sempre com hora: alinha na fonte mono)
+  const m = Math.max(0, Math.floor((Number(ms) || 0) / 60000));
+  return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0');
+}
+function d2HmShort(ms) { // 8h, 7h30 (meta do dia)
+  const m = Math.max(0, Math.round((Number(ms) || 0) / 60000));
+  return Math.floor(m / 60) + 'h' + (m % 60 ? String(m % 60).padStart(2, '0') : '');
+}
+// Modelo do dia. o.opts = h2TagOptions() já calculado; o.tag = etiqueta em destaque (padrão: a
+// escolhida em "Em quê?", validada contra as opções); o.liveMs = tempo da sessão em andamento,
+// somado ao feito do dia e ao real do bloco em destaque (para a tela de sessão rodando).
+function d2DayModel(o) {
+  o = o || {};
+  const now = new Date(), todayK = dateKey(now);
+  const live = Math.max(0, Number(o.liveMs) || 0);
+  const day = loadHistory()[todayK] || {};
+  let doneMs = live;
+  for (const c in day) doneMs += Number(day[c]) || 0;
+  let targetMs = 0;
+  try { targetMs = dayTargetMs(now, loadWeekPlan()) || 0; } catch {}
+  const opts = o.opts || h2TagOptions();
+  let tag = o.tag;
+  if (tag == null) {
+    let cur = '';
+    try { cur = localStorage.getItem('timerTagPick') || ''; } catch {}
+    tag = opts.some(x => x.tag === cur) ? cur : '';
+  }
+  let E = null;
+  try { E = h2DayPlanEntries({ wknd: true }); } catch {}
+  const inWin = !!(E && E.inWindow);
+  const hours = h2TagHours();
+  let dup = null;
+  try { dup = h2DupTags(); } catch {} // texto repetido no plano = recorrente: o real não é de uma linha só
+  const realOf = (tg) => ((dup && dup.has(tg)) ? 0 : (hours[tg] || 0)) + (tg && tg === tag ? live : 0);
+  // um segmento por bloco do plano de hoje, concluídos inclusive; peso = estimativa (sem ela, 1)
+  const blocks = (inWin ? E.today : []).map(e => {
+    const sp = h2TopicSplit(e.text), tg = h2TopicTag(e.text), realMs = realOf(tg);
+    return { tag: tg, est: sp.est, realMs, done: !!e.done, on: !!tag && tg === tag,
+      fill: e.done ? 1 : (sp.est > 0 ? Math.min(1, realMs / (sp.est * 3600000)) : 0) };
+  });
+  let pick = null;
+  if (tag) {
+    const op = opts.find(x => x.tag === tag);
+    let i = blocks.findIndex(b => b.tag === tag && !b.done);
+    if (i < 0) i = blocks.findIndex(b => b.tag === tag);
+    pick = { tag, est: op ? op.est : (i >= 0 ? blocks[i].est : 0), realMs: realOf(tag),
+      pos: i >= 0 ? i + 1 : 0, total: blocks.length, grp: op ? op.grp : (i >= 0 ? 'Hoje' : '') };
+  }
+  let anchor = null;
+  if (inWin) {
+    const D = loadH2(), a = String(D['wkanchor_' + E.n] || '').trim();
+    if (a) anchor = { txt: h2TopicSplit(a).txt.trim(), done: !!D[h2TopicKey(E.n, a)] };
+  }
+  return { label: d2DayLabel(now), doneMs, targetMs, blocks, pick, anchor, opts, tag };
+}
+// Linha do dia: "Sex 25 dez" à esquerda, "feito / meta" à direita e a barra segmentada embaixo.
+// Sem bloco hoje, barra única feito/meta; sem meta na grade, só o feito (sem barra).
+function d2DayLineHtml(M) {
+  const num = M.targetMs > 0 ? `${d2Hm(M.doneMs)} / ${d2HmShort(M.targetMs)}` : d2Hm(M.doneMs);
+  const ttl = M.targetMs > 0 ? 'Feito hoje / meta do dia' : 'Feito hoje (dia sem meta na grade)';
+  let segs = '';
+  if (M.blocks.length) {
+    segs = M.blocks.map(b => `<span class="d2-seg${b.on ? ' on' : ''}${b.done ? ' done' : ''}" style="flex-grow:${b.est > 0 ? b.est : 1}"><i style="width:${Math.round(b.fill * 100)}%"></i></span>`).join('');
+  } else if (M.targetMs > 0) {
+    segs = `<span class="d2-seg"><i style="width:${Math.round(Math.min(1, M.doneMs / M.targetMs) * 100)}%"></i></span>`;
+  }
+  return `<div class="d2-split"><span class="d2-day-name">${M.label}</span><span class="d2-num" title="${ttl}">${num}</span></div>`
+    + (segs ? `<div class="d2-segs" aria-hidden="true">${segs}</div>` : '');
+}
+// "real de ~estimado" com a barrinha (est em horas, real em ms)
+function d2MeterHtml(realMs, est) {
+  if (!(est > 0)) return `<div class="d2-meter"><span class="d2-num">${realMs >= 60000 ? d2Hm(realMs) + ' · ' : ''}sem estimativa</span></div>`;
+  const pct = Math.round(Math.min(1, realMs / (est * 3600000)) * 100);
+  return `<div class="d2-meter"><span class="d2-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="d2-num${realMs > est * 3600000 ? ' over' : ''}">${d2Hm(realMs)} de ~${h2FmtH(est)}</span></div>`;
+}
+function d2RenderIdle(opts) {
+  const dayEl = document.getElementById('d2Day'), nowEl = document.getElementById('d2Now');
+  const listEl = document.getElementById('d2Blocks'), ancEl = document.getElementById('d2Anchor');
+  const sel = document.getElementById('tagPick');
+  if (!dayEl || !nowEl || !listEl || !ancEl) return;
+  const M = d2DayModel({ opts: opts || h2TagOptions() });
+  const O = M.opts;
+  // só mexe no DOM quando o HTML muda: re-render sem novidade (pull, fim de sessão) não tira
+  // o foco nem troca o botão embaixo do dedo; bloco vazio fica escondido
+  const put = (el, html) => { if (el._d2html !== html) { el.innerHTML = html; el._d2html = html; } el.hidden = !html; };
+  put(dayEl, d2DayLineHtml(M));
+  // Cartão AGORA: só existe quando há bloco para escolher
+  let nowHtml = '';
+  if (O.length) {
+    const p = M.pick;
+    const where = !p ? '' : (p.pos ? `Bloco ${p.pos} de ${p.total}` : (p.grp === 'Atrasados' ? 'Atrasado' : 'Da semana'));
+    nowHtml = `<div class="d2-eyebrow d2-split"><span>Agora</span><span>${where}</span></div>` + (p
+      ? `<div class="d2-now-title" title="${escapeHtml(p.tag)}">${escapeHtml(p.tag)}</div>${d2MeterHtml(p.realMs, p.est)}`
+      : '<div class="d2-now-empty">sem etiqueta: escolha um bloco abaixo</div>');
+  }
+  put(nowEl, nowHtml);
+  // Lista de blocos (as mesmas opções do <select>): o 1º grupo aparece inteiro; lista longa
+  // recolhe o resto atrás de "Mostrar mais" (a escolhida nunca fica escondida)
+  let listHtml = '';
+  if (O.length) {
+    const grps = ['Hoje', 'Atrasados', 'Semana'].filter(g => O.some(x => x.grp === g));
+    const multi = grps.length > 1;
+    const base = Math.max(O.filter(x => x.grp === grps[0]).length, 6);
+    const longa = O.length > base + 1;
+    const open = !!window._d2BlocksOpen;
+    const shown = (open || !longa) ? O : O.filter((x, i) => i < base || x.tag === M.tag);
+    const estSum = (l) => l.reduce((a, x) => a + (x.est || 0), 0);
+    const title = multi ? 'Blocos' : ({ Hoje: 'Blocos de hoje', Atrasados: 'Blocos atrasados', Semana: 'Blocos da semana' })[grps[0]];
+    const tot = estSum(O);
+    let html = `<div class="d2-split"><span class="d2-blocks-title">${title}</span>${tot > 0 ? `<span class="d2-num">${h2FmtH(tot)} ${tot === 1 ? 'estimada' : 'estimadas'}</span>` : ''}</div>`;
+    for (const g of grps) {
+      const l = shown.filter(x => x.grp === g);
+      if (!l.length) continue;
+      if (multi) { const ge = estSum(O.filter(x => x.grp === g)); html += `<div class="d2-eyebrow d2-split d2-grp"><span>${g}</span>${ge > 0 ? `<span class="d2-grp-n">${h2FmtH(ge)}</span>` : ''}</div>`; }
+      html += l.map(x => `<button type="button" class="d2-block" data-d2tag="${escapeHtml(x.tag)}" aria-pressed="${x.tag === M.tag ? 'true' : 'false'}"><span class="d2-dot" aria-hidden="true"></span><span class="d2-block-txt">${escapeHtml(x.tag)}</span>${x.est ? `<span class="d2-block-est d2-mono">~${h2FmtH(x.est)}</span>` : ''}</button>`).join('');
+    }
+    if (longa) html += `<button type="button" class="d2-more" data-d2more="1" aria-expanded="${open ? 'true' : 'false'}">${open ? 'Mostrar menos' : 'Mostrar mais ' + (O.length - shown.length)}</button>`;
+    listHtml = html;
+  }
+  put(listEl, listHtml);
+  // Âncora da semana (o app não tem "entrega do dia"): texto sem a estimativa; sem âncora, nada
+  put(ancEl, M.anchor ? `<div class="d2-eyebrow">Âncora da semana${M.anchor.done ? ' · feita' : ''}</div><div class="d2-quote-txt">${escapeHtml(M.anchor.txt)}</div>` : '');
+  // a lista assumiu o papel do <select>: ele fica no DOM (e funcional), escondido por classe
+  if (sel) sel.classList.toggle('d2-off', !listEl.hidden);
+  // sessão em andamento: quem chama aqui é mudança de plano ou de histórico (pull, edição no
+  // plano, virada do dia), então o modelo guardado da tela de sessão é relido uma vez
+  try { if (state.running) d2RunSync(true); } catch {}
+}
+// Clique num bloco = mesma escrita do <select> (timerTagPick, preferência local) e re-render;
+// clicar no que já está escolhido volta para "sem etiqueta".
+document.addEventListener('click', (ev) => {
+  const tg = ev.target && ev.target.closest ? ev.target : null;
+  if (!tg) return;
+  const more = tg.closest('#d2Blocks [data-d2more]');
+  if (more) {
+    const tinhaFocoM = document.activeElement === more;
+    window._d2BlocksOpen = !window._d2BlocksOpen; // só memória da aba: nada é gravado
+    renderTagPick();
+    const m2 = document.querySelector('#d2Blocks [data-d2more]');
+    if (tinhaFocoM && m2) { try { m2.focus({ preventScroll: true }); } catch {} }
+    return;
+  }
+  const b = tg.closest('#d2Blocks [data-d2tag]');
+  if (!b) return;
+  const tag = b.dataset.d2tag || '';
+  const tinhaFoco = document.activeElement === b;
+  let cur = '';
+  try { cur = localStorage.getItem('timerTagPick') || ''; } catch {}
+  try { localStorage.setItem('timerTagPick', cur === tag ? '' : tag); } catch {}
+  renderTagPick(); // valida contra o plano de agora, como o change do <select>
+  if (tinhaFoco) { // a lista foi refeita: devolve o foco à mesma linha (teclado)
+    const again = [...document.querySelectorAll('#d2Blocks [data-d2tag]')].find(x => x.dataset.d2tag === tag);
+    if (again) { try { again.focus({ preventScroll: true }); } catch {} }
+  }
+});
+
+// ===== DESIGN v178: sessão em andamento (Claude Design "Sessão") =====
+// Linha do dia, linha de apoio sob o relógio ("de 60 min · termina às 10h12"), bloco em foco
+// (rótulo, texto e "real de ~estimado") e "Depois: próximo bloco". Tudo DERIVADO de state, do
+// plano e do histórico: nada aqui grava. Três camadas, da mais cara para a mais barata:
+//   d2RunPlan()  lê o plano UMA vez e guarda o modelo em window._d2Run. Roda ao iniciar, ao
+//                restaurar no boot, ao adotar de outro aparelho, ao retomar e quando o plano ou
+//                o histórico mudam (d2RenderIdle avisa). Nunca por tick.
+//   d2RunPaint() soma o tempo da sessão ao modelo guardado (só aritmética) e escreve no DOM o
+//                que mudou.
+//   d2RunTick()  é o que o updateDisplay chama a cada tick: compara uma chave curta e só deixa
+//                passar a cada 12 s ou quando a sessão muda de estado (pausa/retomada vinda de
+//                outro aparelho, sessão trocada).
+// Estado em window (não em let) pelo mesmo motivo do _xpTopAt: updateDisplay roda antes deste
+// trecho do script ser avaliado.
+function d2RunTag() { return String(state.subcategory || '').trim(); }
+function d2RunSid() { return state.sessionId || state.startedAt || 0; }
+function d2RunKey() { return d2RunSid() + '|' + (state.paused ? 1 : 0) + '|' + state.durationMs + '|' + (state.category || '') + '|' + (state.subcategory || ''); }
+// tempo já decorrido da sessão atual (mesma conta do finishSession; pausada, fica parado)
+function d2RunLiveMs() {
+  let ms = Number(state.totalElapsedMs) || 0;
+  if (!state.paused) ms += Date.now() - (Number(state.startedAt) || Date.now());
+  return Math.max(0, Math.min(Number(state.durationMs) || 0, ms));
+}
+function d2RunPlan() {
+  if (!state.running) { window._d2Run = null; return null; }
+  const tag = d2RunTag();
+  const M = d2DayModel({ tag, liveMs: 0 }); // base sem o tempo da sessão: o d2RunPaint soma por cima
+  const p = M.pick;
+  // "casa com um tópico do plano": bloco de hoje (concluído inclusive), aberto atrasado ou da
+  // semana, ou tópico de outra semana do plano. Subcategoria comum não casa: sai só o texto.
+  let where = '', est = 0, inPlan = false;
+  if (p) {
+    est = p.est || 0;
+    if (p.pos) { inPlan = true; where = `Bloco ${p.pos} de ${p.total}`; }
+    else if (p.grp) { inPlan = true; where = p.grp === 'Atrasados' ? 'Atrasado' : 'Da semana'; }
+    else {
+      let rows = [];
+      try { rows = h2EstRows().filter(r => r.tag === tag); } catch {}
+      if (rows.length) { inPlan = true; where = 'Do plano'; est = (rows.find(r => r.est > 0) || rows[0]).est || 0; }
+    }
+  }
+  // "Depois": o próximo bloco ABERTO de hoje que não é o da sessão. Vale a ordem do dia a partir
+  // do bloco atual; se ele é o último (ou não é de hoje), o primeiro aberto.
+  const i0 = M.blocks.findIndex(b => b.tag === tag);
+  const abertos = M.blocks.map((b, i) => ({ b, i })).filter(x => !x.b.done && x.b.tag && x.b.tag !== tag);
+  const nx = abertos.find(x => x.i > i0) || abertos[0] || null;
+  window._d2Run = { sid: d2RunSid(), tag, M, where, est, inPlan, baseMs: p ? (p.realMs || 0) : 0, next: nx ? { tag: nx.b.tag, est: nx.b.est || 0 } : null };
+  d2RunPaint();
+  return window._d2Run;
+}
+function d2RunPaint() {
+  if (!state.running) return;
+  const live = d2RunLiveMs();
+  // 1) linha de apoio e estado: saem só do state (aparecem mesmo se a leitura do plano falhar)
+  const sub = document.getElementById('runningSub');
+  if (sub && state.durationMs > 0) {
+    const fim = new Date(Date.now() + Math.max(0, state.durationMs - live));
+    const txt = `de ${Math.round(state.durationMs / 60000)} min · ` + (state.paused ? 'pausado' : `termina ${fim.getHours() === 1 ? 'à' : 'às'} ${fim.getHours()}h${String(fim.getMinutes()).padStart(2, '0')}`);
+    if (sub.textContent !== txt) sub.textContent = txt;
+  }
+  const st = document.getElementById('d2RunState');
+  if (st) {
+    const stTxt = state.paused ? 'Pausado' : 'Em foco';
+    if (st.textContent !== stTxt) st.textContent = stTxt;
+    st.classList.toggle('paused', !!state.paused);
+  }
+  // o anel só trocava de cor no updateDisplay seguinte, que não vem enquanto a sessão está pausada
+  const ring = document.getElementById('ringProgress');
+  if (ring) ring.classList.toggle('paused', !!state.paused);
+  // 2) o que depende do plano vem do modelo guardado (de outra sessão, não serve)
+  const R = window._d2Run;
+  if (!R || R.sid !== d2RunSid()) return;
+  const put = (el, html) => { if (!el) return; if (el._d2html !== html) { el.innerHTML = html; el._d2html = html; } el.hidden = !html; };
+  // a etiqueta aparece inteira no bloco em foco; o rótulo do topo fica só com a categoria
+  const rc = document.getElementById('runningCat');
+  if (rc && rc.textContent !== (state.category || '')) rc.textContent = state.category || '';
+  let blk = '';
+  if (R.tag) {
+    blk = (R.where ? `<div class="d2-eyebrow">${R.where}</div>` : '')
+      + `<div class="d2-run-title" title="${escapeHtml(R.tag)}">${escapeHtml(R.tag)}</div>`
+      + (R.inPlan && R.est > 0 ? d2MeterHtml(R.baseMs + live, R.est) : '');
+  }
+  put(document.getElementById('d2RunBlock'), blk);
+  // linha do dia: feito de hoje + a sessão; o segmento do bloco em foco enche junto
+  const M = R.M;
+  const Ml = Object.assign({}, M, {
+    doneMs: M.doneMs + live,
+    blocks: M.blocks.map(b => (b.on && !b.done && b.est > 0) ? Object.assign({}, b, { fill: Math.min(1, (b.realMs + live) / (b.est * 3600000)) }) : b),
+  });
+  put(document.getElementById('d2RunDay'), d2DayLineHtml(Ml));
+  put(document.getElementById('d2RunNext'), R.next
+    ? `<span class="d2-run-next-txt" title="${escapeHtml(R.next.tag)}">Depois: ${escapeHtml(R.next.tag)}</span>${R.next.est > 0 ? `<span class="d2-num">~${h2FmtH(R.next.est)}</span>` : ''}`
+    : '');
+}
+// comPlano = reler o plano; sem ele, só repinta (a menos que o modelo guardado seja de outra sessão)
+function d2RunSync(comPlano) {
+  if (!state.running) return;
+  try { d2DpGoSync(); } catch {} // plano de hoje: "Iniciar próximo bloco" some enquanto há sessão (sem ler o plano)
+  window._d2RunKey = d2RunKey(); window._d2RunAt = Date.now();
+  const R = window._d2Run;
+  const velho = !R || R.sid !== d2RunSid() || R.tag !== d2RunTag();
+  try { if (comPlano || velho) d2RunPlan(); else d2RunPaint(); }
+  catch {
+    // leitura do plano falhou: não deixa bloco velho na tela e devolve a etiqueta ao rótulo do
+    // topo (o texto que os três pontos de entrada escreviam antes); a linha de apoio segue viva
+    try {
+      d2RunClear();
+      window._d2RunKey = d2RunKey(); window._d2RunAt = Date.now();
+      const rc = document.getElementById('runningCat');
+      if (rc) rc.textContent = state.subcategory ? `${state.category} · ${state.subcategory}` : (state.category || '');
+      d2RunPaint();
+    } catch {}
+  }
+}
+function d2RunTick() {
+  if (!state.running) return;
+  const now = Date.now(), last = window._d2RunAt || 0;
+  if (now >= last && now - last < 12000 && window._d2RunKey === d2RunKey()) return;
+  d2RunSync(false);
+}
+function d2RunClear() {
+  window._d2Run = null; window._d2RunKey = ''; window._d2RunAt = 0;
+  ['d2RunDay', 'd2RunBlock', 'd2RunNext'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) { el.innerHTML = ''; el._d2html = ''; el.hidden = true; }
+  });
+}
 
 // ===== "Onde parei" (v174) =====
 // Uma linha por dia no doc h2Plan (parei_<dia>), gravada SÓ no gesto (change do campo, na
@@ -9157,9 +10009,65 @@ function h2WeekLoadHtml(x, rows, fac, ritmo) {
   const adj = fac ? est * fac.f : null;
   const ref = adj != null ? adj : est;
   const cls = (meta > 0 && ref > meta * 1.02) ? ' over' : ((ritmo && ref > ritmo * 1.1) ? ' tight' : '');
-  return `<div class="wk-load${cls}" title="Horas de foco estimadas nos tópicos desta semana, contra a meta da sua grade e a média das suas últimas semanas">estimado ${h2FmtH(est)}${adj != null ? ` (≈ ${h2FmtH(adj)} no seu fator ${fac.f.toFixed(1).replace('.', ',')}×)` : ''}${real > 0 ? ` · feito ${h2FmtH(real)}` : ''}${meta > 0 ? ` · meta ${h2FmtH(meta)}` : ''}${ritmo ? ` · seu ritmo ${h2FmtH(ritmo)}` : ''}${semEst ? ` · ${semEst} sem estimativa` : ''}</div>`;
+  // DESIGN v178: barra de dois tons em cima do texto (mesma referência das classes over/tight:
+  // o estimado já no fator pessoal, quando ele existe). Se a barra falhar, fica só o texto.
+  let bar = '';
+  try { bar = d2LoadBarHtml(ref, meta, ritmo); } catch {}
+  // cada parcela num <span> que não quebra no meio; o ponto fica preso à parcela anterior (\u00a0)
+  const mais = (s) => `\u00a0· <span>${s}</span>`;
+  return `<div class="d2-load">${bar}<div class="wk-load${cls}" title="Horas de foco estimadas nos tópicos desta semana, contra a meta da sua grade e a média das suas últimas semanas"><span>estimado ${h2FmtH(est)}</span>${adj != null ? ` (≈ ${h2FmtH(adj)} no seu fator ${fac.f.toFixed(1).replace('.', ',')}×)` : ''}${real > 0 ? mais(`feito ${h2FmtH(real)}`) : ''}${meta > 0 ? mais(`meta ${h2FmtH(meta)}`) : ''}${ritmo ? mais(`seu ritmo ${h2FmtH(ritmo)}`) : ''}${semEst ? mais(`${semEst} sem estimativa`) : ''}</div></div>`;
 }
-// Resumo no topo do plano: quanto falta em horas e quantas semanas isso dá no ritmo medido
+// ===== DESIGN v178: plano semanal com carga (Claude Design "Semana") =====
+// Tudo derivado do plano, da grade e do histórico: nada aqui grava. Roda no desenho da seção e
+// no h2RefreshLoad (depois de um gesto de edição), nunca por tick.
+// Barra de dois tons da semana. Trilho = max(meta da semana, estimado); trecho claro até o ritmo
+// medido, trecho âmbar do ritmo até o estimado; marca fina na meta. Sem ritmo medido, a barra
+// fica toda clara; sem meta na grade, não há marca.
+function d2LoadBarHtml(est, meta, ritmo) {
+  if (!(est > 0)) return '';
+  const m = meta > 0 ? meta : 0, rit = ritmo > 0 ? ritmo : 0;
+  const scale = Math.max(est, m);
+  const pc = (v) => Math.round(Math.max(0, Math.min(1, v / scale)) * 1000) / 10;
+  const claro = pc(rit ? Math.min(est, rit) : est);
+  const ambar = (rit && est > rit) ? Math.round((pc(est) - claro) * 10) / 10 : 0;
+  const marca = m ? pc(m) : null;
+  return '<span class="d2-gauge" aria-hidden="true"><span class="d2-bar">'
+    + `<i style="width:${claro}%"></i>`
+    + (ambar > 0 ? `<i class="warn" style="width:${ambar}%"></i>` : '')
+    + '</span>'
+    + (marca != null ? `<b style="left:${marca}%;transform:translateX(-${marca}%)"></b>` : '')
+    + '</span>';
+}
+// Dia em que o que falta termina se cada dia render a meta da grade: feriado não conta, hoje só
+// entra com o que ainda cabe (meta − feito) e a conta começa no início do plano quando ele ainda
+// não começou. Devolve { weekH (grade crua de uma semana), end (Date | null), far (não coube em 3 anos) }.
+function d2GridEnd(faltaH) {
+  const plan = loadWeekPlan();
+  let weekH = 0;
+  for (const cat in plan) for (let i = 0; i < 7; i++) weekH += Number((plan[cat] || [])[i]) || 0;
+  if (!(weekH > 0) || !(faltaH > 0)) return { weekH: Math.max(0, weekH), end: null, far: false };
+  const todayK = dateKey(new Date());
+  const startK = (H2_WEEKPLAN[0] && H2_WEEKPLAN[0].s > todayK) ? H2_WEEKPLAN[0].s : todayK;
+  const d = new Date(startK + 'T12:00:00');
+  if (isNaN(d.getTime())) return { weekH, end: null, far: false };
+  let left = faltaH * 3600000;
+  for (let i = 0; i < 1100; i++) {
+    const k = dateKey(d);
+    let cap = dayTargetMs(d, plan) || 0;
+    if (k === todayK && cap > 0) {
+      const day = loadHistory()[k] || {};
+      let feito = 0;
+      for (const c in day) feito += Number(day[c]) || 0;
+      cap = Math.max(0, cap - feito);
+    }
+    left -= cap;
+    if (left <= 1000) return { weekH, end: new Date(d), far: false };
+    d.setDate(d.getDate() + 1);
+  }
+  return { weekH, end: null, far: true };
+}
+// Resumo no topo do plano: cartão de duas linhas (na meta da grade → data em que termina; no
+// ritmo medido → quantas semanas), a frase do plano em cima e a legenda das barras embaixo.
 function h2PlanLoadSumHtml(rows, fac, ritmo) {
   const estTot = rows.reduce((a, r) => a + r.est, 0);
   if (!(estTot > 0)) return `<div class="h2-note" style="margin:14px 0 0">Estimativa de horas: termine a linha do tópico com <b>~3h</b> (ou ~2,5h). A semana passa a mostrar a carga contra a sua meta e o seu ritmo, e a sessão etiquetada no tópico mede o tempo real.</div>`;
@@ -9168,18 +10076,60 @@ function h2PlanLoadSumHtml(rows, fac, ritmo) {
   const falta = rows.reduce((a, r) => a + ((r.done || Dw['wk_' + r.n] || !(r.est > 0)) ? 0 : Math.max(0, r.est * f - r.real)), 0);
   const hoje = dateKey(new Date());
   const semRest = H2_WEEKPLAN.filter(x => h2AddDays(x.s, 6) >= hoje).length;
+  const aberto = falta > 0.049; // menos que isso aparece como "falta 0h"
   const precisa = ritmo ? Math.ceil(falta / ritmo) : null;
-  const aperta = precisa != null && precisa > semRest;
-  return `<div class="wk-load${aperta ? ' over' : ''}" style="margin:14px 0 0;font-size:12px">Plano: ${h2FmtH(estTot)} estimadas · falta ${h2FmtH(falta)}${fac ? ` (no seu fator ${fac.f.toFixed(1).replace('.', ',')}×, medido em ${fac.n} tópicos)` : ''}${precisa != null ? ` · no seu ritmo (${h2FmtH(ritmo)}/semana) são ${precisa} semana${precisa === 1 ? '' : 's'}; restam ${semRest}` : ''}${fac ? '' : ' · o fator pessoal aparece depois de 3 tópicos concluídos com sessão etiquetada'}</div>`;
+  const aperta = aberto && precisa != null && precisa > semRest;
+  let G = { weekH: 0, end: null, far: false };
+  try { G = d2GridEnd(aberto ? falta : 0); } catch {}
+  const MO = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  const fimPlano = H2_WEEKPLAN.length ? h2AddDays(H2_WEEKPLAN[H2_WEEKPLAN.length - 1].s, 6) : '';
+  // linha 1: na meta da grade
+  let v1 = '—', c1 = ' none', t1 = '';
+  if (!(G.weekH > 0)) { v1 = 'sem meta definida'; t1 = 'Defina as horas-alvo da semana na aba Plano para ver a data'; }
+  else if (!aberto) v1 = 'nada em aberto';
+  else if (G.far) { v1 = 'mais de 3 anos'; c1 = ' over'; t1 = 'Não cabe no plano nem cumprindo a meta da grade'; }
+  else if (G.end) {
+    const longe = (G.end.getTime() - Date.now()) > 300 * 86400000;
+    v1 = `termina em ${G.end.getDate()} ${MO[G.end.getMonth()]}${longe ? ' ' + G.end.getFullYear() : ''}`;
+    const passa = !!fimPlano && dateKey(G.end) > fimPlano;
+    c1 = passa ? ' over' : '';
+    t1 = passa ? 'Passa do fim do plano mesmo cumprindo a meta da grade' : 'Cumprindo a meta da grade todos os dias (feriado não conta)';
+  }
+  // linha 2: no ritmo medido
+  let v2 = 'sem medida ainda', c2 = ' none', t2 = 'O ritmo é a média das últimas 8 semanas fechadas com registro; aparece com 3 semanas';
+  if (ritmo && !aberto) { v2 = 'nada em aberto'; t2 = ''; }
+  else if (ritmo) {
+    v2 = `~${precisa} semana${precisa === 1 ? '' : 's'}`;
+    c2 = aperta ? ' over' : '';
+    t2 = aperta ? `Não cabe: ${semRest === 1 ? 'resta 1 semana' : 'restam ' + semRest + ' semanas'} no plano` : 'Média das suas últimas semanas fechadas com registro';
+  }
+  const resta = semRest === 0 ? 'plano encerrado' : (semRest === 1 ? 'resta 1 semana' : `restam ${semRest} semanas`);
+  const linha = (k, cls, rot, entre, val, vc, tip) => `<div class="d2-split" data-d2sum="${k}"${tip ? ` title="${tip}"` : ''}><span class="d2-sum-l${cls}">${rot}${entre ? ` <span>(${entre} por semana)</span>` : ''}</span><span class="d2-num${vc}">${val}</span></div>`;
+  const fx = fac ? fac.f.toFixed(1).replace('.', ',') : '';
+  return '<div class="d2-stack d2-load-sum">'
+    + `<div class="d2-day-name">Plano: ${h2FmtH(estTot)} estimadas · falta ${h2FmtH(falta)} · ${resta}</div>`
+    + '<div class="d2-card d2-sum">'
+    + linha('grade', '', 'Na meta da grade', G.weekH > 0 ? h2FmtH(G.weekH) : '', v1, c1, t1)
+    + linha('ritmo', ' dim', 'No ritmo medido', ritmo ? h2FmtH(ritmo) : '', v2, c2, t2)
+    + '</div>'
+    + '<div class="d2-key">'
+    + (ritmo ? '<span><i aria-hidden="true"></i>até o ritmo medido</span><span><i class="warn" aria-hidden="true"></i>acima do ritmo</span>' : '<span><i aria-hidden="true"></i>estimado da semana</span>')
+    + (G.weekH > 0 ? '<span><i class="mark" aria-hidden="true"></i>meta da semana</span>' : '')
+    + '</div>'
+    + `<div class="h2-note">${fac ? `O que falta e as barras já estão no seu fator ${fx}× (real ÷ estimado, medido em ${fac.n} tópicos).` : 'O fator pessoal (real ÷ estimado) aparece depois de 3 tópicos concluídos com sessão etiquetada.'}</div>`
+    + '</div>';
 }
-// Chip do "Plano de hoje": real de ~estimado
-function h2DpEstHtml(text) {
-  const sp = h2TopicSplit(text);
-  let dupT = false; try { dupT = h2DupTags().has(h2TopicTag(text)); } catch {}
-  const real = dupT ? 0 : (h2TagHours()[h2TopicTag(text)] || 0);
-  if (!sp.est && !real) return '';
-  const over = sp.est > 0 && real > sp.est * 3600000;
-  return `<span class="dp-est${over ? ' over' : ''}">${real ? formatDuration(real) : ''}${real && sp.est ? ' de ' : ''}${sp.est ? '~' + h2FmtH(sp.est) : ''}</span>`;
+// Linha mono do "Plano de hoje": "0h36 de ~2h" (real de ~estimado). r = linha já calculada pelo
+// d2DpModel ({est, realMs}); sem ela, calcula aqui. Sem estimativa e sem tempo gravado, nada.
+function h2DpEstHtml(text, r) {
+  if (!r) {
+    const sp = h2TopicSplit(text);
+    let dupT = false; try { dupT = h2DupTags().has(h2TopicTag(text)); } catch {}
+    r = { est: sp.est, realMs: dupT ? 0 : (h2TagHours()[h2TopicTag(text)] || 0) };
+  }
+  if (!(r.est > 0) && !(r.realMs >= 60000)) return '';
+  const over = r.est > 0 && r.realMs > r.est * 3600000;
+  return `<span class="dp-est${over ? ' over' : ''}">${r.est > 0 ? `${d2Hm(r.realMs)} de ~${h2FmtH(r.est)}` : `${d2Hm(r.realMs)} · sem estimativa`}</span>`;
 }
 function h2TopicKey(n, text) {
   const s = h2TopicSplit(text).txt.trim(); // sem a estimativa: "~3h" → "~5h" não muda a chave
@@ -10618,10 +11568,14 @@ renderGoals();
 renderBurndown();
 h2ApplyPlanConfig(); // plano gerado (não-dono/config) ou seed do dono
 if (typeof renderTagPick === 'function') { try { renderTagPick(); } catch {} } // seletor "Em quê?" já no boot
+try { d2SyncDuration(); } catch {} // "Iniciar N min" sai do estado (uma fonte só para o padrão)
 if (typeof renderParei === 'function') { try { renderParei(); } catch {} } // "onde parei" de ontem já no boot
 checkNewRecords(true); // semeia a base dos recordes (silencioso)
 if (!h2IsOwner()) { const st = document.querySelector('[data-panel="semestre"]'); if (st) st.style.display = 'none'; }
 restoreTimerState();
+// Sessão creditada em silêncio no boot (venceu com o app fechado, ou pausada de outro dia)
+// deixa state.durationMs com a duração DELA: seletor, pílulas e "Iniciar N min" acompanham.
+try { durationValue.textContent = String(Math.round(state.durationMs / 60000)); d2SyncDuration(); } catch {}
 
 // ===== Virada de dia com o app ABERTO =====
 // O app desktop vive 24/7 na bandeja e a página nunca recarrega — a regra

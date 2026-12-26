@@ -613,6 +613,16 @@
                 t('tracker: fechado depois das 48h conta como fora', earnInfo(rowOf('n2'), Date.now()).res === 'fora' && /fora · \+11d/.test(trk().textContent));
                 mk('n2', 'nota', false);
                 t('tracker: desmarcar apaga a hora', rowOf('n2').notaAt === undefined && rowOf('n2').nota === false && typeof rowOf('n2').modeloAt === 'number');
+                // v177: toque errado tem volta por 10 min; depois disso vale a hora de agora
+                at('2027-02-23T10:05:00');
+                mk('n2', 'nota', true);
+                t('tracker: re-marcar em até 10 min devolve a hora que estava lá', rowOf('n2').notaAt === new Date('2027-02-23T10:00:00').getTime() && rowOf('n2').notaUndo === undefined);
+                mk('n2', 'nota', false);
+                at('2027-02-23T10:30:00');
+                mk('n2', 'nota', true);
+                t('tracker: re-marcar depois de 10 min carimba a hora de agora', rowOf('n2').notaAt === new Date('2027-02-23T10:30:00').getTime());
+                mk('n2', 'nota', false);
+                t('tracker: status e × ficam no mesmo item da linha (quebram juntos)', [...trk().querySelectorAll('.earn-row')].every((row) => { const end = row.querySelector('.earn-end'); return !!end && !!end.querySelector('.earn-st') && !!end.querySelector('.earn-del'); }));
                 // onde parei
                 at('2027-02-23T18:00:00');
                 renderParei();
@@ -627,6 +637,28 @@
                 saveParei('nota nova');
                 t('onde parei: poda notas com mais de 45 dias no gesto', loadH2()['parei_2026-12-01'] === undefined && loadH2()['parei_2027-02-24'] === 'nota nova' && !!loadH2()['parei_2027-02-23']);
                 t('onde parei: texto igual não regrava', saveParei('nota nova') === false);
+                // v177: a guarda do campo é "está digitando", não "tem foco"
+                {
+                  const tabAnt = document.querySelector('.tab.active');
+                  document.querySelector('.tab[data-panel="timer"]').click();
+                  pin.focus();
+                  const focou = document.activeElement === pin;
+                  at('2027-02-25T08:00:00');
+                  renderParei();
+                  t('onde parei: foco retido não segura a nota de ontem na virada do dia', focou && pin.value === '' && /Parei em 24\/02/.test($('#pareiPrev').textContent));
+                  pin.value = 'digitando agora';
+                  pin.dispatchEvent(new Event('input', { bubbles: true }));
+                  renderParei();
+                  t('onde parei: render no meio da digitação preserva o texto', pin.value === 'digitando agora');
+                  pin.blur();
+                  renderParei();
+                  t('onde parei: fora da digitação o campo mostra o que está salvo', pin.value === '');
+                  $('#pareiPrev').click();
+                  const abriu = $('#pareiPrev').classList.contains('open');
+                  $('#pareiPrev').click();
+                  t('onde parei: toque na nota anterior abre e fecha o texto inteiro', abriu && !$('#pareiPrev').classList.contains('open'));
+                  if (tabAnt) tabAnt.click();
+                }
                 // resumo da semana
                 at('2027-02-20T12:00:00');
                 const Dw = loadH2(); Dw[h2TopicKey(7, 'Fechar SBSP3 ~4h')] = true; Dw.wkanchor_7 = 'Fechar SBSP3 ~4h';

@@ -1089,15 +1089,18 @@ window.firebaseConfig = {
   .earn-chk { display: flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--text-subtle); cursor: pointer; }
   .earn-chk.on { color: var(--text-muted); }
   .earn-chk input { width: 13px; height: 13px; }
-  .earn-st { margin-left: auto; font-size: 10.5px; letter-spacing: 0.5px; white-space: nowrap; }
+  .earn-end { margin-left: auto; display: flex; align-items: center; gap: 8px; } /* status + × quebram JUNTOS (o × sozinho caía órfão na 2ª linha em 360-412px) */
+  .earn-st { font-size: 10.5px; letter-spacing: 0.5px; white-space: nowrap; }
   .earn-st.ok { color: var(--success); }
   .earn-st.due { color: var(--warn); }
   .earn-st.late { color: var(--danger); }
   .earn-st.wait { color: var(--text-subtle); }
   .earn-del { border: none; background: none; color: var(--text-subtle); cursor: pointer; font-size: 14px; padding: 0 2px; }
   .earn-del:hover { color: var(--danger); }
-  .parei-prev { max-width: 340px; margin: 0 auto 14px; padding: 2px 0 2px 10px; border-left: 2px solid var(--border-strong); font-size: 12.5px; line-height: 1.45; color: var(--text-muted); text-align: left; overflow-wrap: anywhere; }
-  .parei-prev b { display: block; margin-bottom: 2px; font-size: 10px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--text-subtle); }
+  /* rótulo na linha do texto + 2 linhas no máximo: nota longa empurrava o Iniciar pra fora da dobra em 360x740; toque abre inteira */
+  .parei-prev { max-width: 340px; margin: -6px auto 10px; padding: 1px 0 1px 10px; border-left: 2px solid var(--border-strong); font-size: 12.5px; line-height: 1.45; color: var(--text-muted); text-align: left; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; cursor: pointer; }
+  .parei-prev.open { -webkit-line-clamp: unset; }
+  .parei-prev b { margin-right: 6px; font-size: 10px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--text-subtle); }
   .parei-in { display: block; width: 100%; max-width: 340px; margin: 12px auto 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: center; }
   .parei-in::placeholder { color: var(--text-subtle); }
   /* Por entrega na revisão da semana */
@@ -7663,8 +7666,8 @@ function renderEarnTracker() {
       <span class="earn-tk">${escapeHtml(r.tk)}</span>
       <span class="earn-dt">${r.dt ? r.dt.slice(8, 10) + '/' + r.dt.slice(5, 7) : '—'}</span>
       ${chk('preview', 'prev')}${chk('call', 'call')}${chk('modelo', 'modelo')}${chk('nota', 'nota')}
-      <span class="earn-st ${cls}">${st}</span>
-      <button class="earn-del" data-earndel="${r.id}" aria-label="Remover">×</button>
+      <span class="earn-end"><span class="earn-st ${cls}">${st}</span>
+      <button class="earn-del" data-earndel="${r.id}" aria-label="Remover">×</button></span>
     </div>`;
   }).join('');
   // Placar do KR lido direto: no prazo X de N (fora Z). Sem nenhuma linha com hora ainda
@@ -7732,7 +7735,20 @@ function renderEarnTracker() {
     const f = el.dataset.earnchk;
     r[f] = el.checked;
     // hora do check (só modelo e nota contam para o prazo); desmarcar apaga a hora
-    if (f === 'modelo' || f === 'nota') { if (el.checked) r[f + 'At'] = Date.now(); else delete r[f + 'At']; }
+    // Toque errado (alvo pequeno, sem desfazer): re-marcar em até 10 min devolve a hora que
+    // estava lá (ou nenhuma, na linha antiga); senão o placar "no prazo" virava "fora" sem volta.
+    if (f === 'modelo' || f === 'nota') {
+      const kAt = f + 'At', kUndo = f + 'Undo';
+      if (el.checked) {
+        const u = r[kUndo];
+        if (u && Math.abs(Date.now() - u.t) < 600000) { if (u.at) r[kAt] = u.at; else delete r[kAt]; }
+        else r[kAt] = Date.now();
+        delete r[kUndo];
+      } else {
+        r[kUndo] = { at: r[kAt] || 0, t: Date.now() };
+        delete r[kAt];
+      }
+    }
     saveList(arr);
   }));
   c.querySelectorAll('[data-earndel]').forEach(el => el.addEventListener('click', () => {
@@ -8244,7 +8260,9 @@ function renderParei() {
     prev.innerHTML = `<b>Parei em ${last.dk.slice(8, 10)}/${last.dk.slice(5, 7)}</b>${escapeHtml(last.txt)}`;
     prev.style.display = '';
   } else { prev.style.display = 'none'; prev.textContent = ''; }
-  if (document.activeElement !== inp) inp.value = D['parei_' + todayK] ? String(D['parei_' + todayK]) : '';
+  // A guarda é "está digitando" (tecla ainda sem change), não "tem foco": o foco fica retido depois
+  // do Enter, e o campo amanhecia com a nota de ontem ou não mostrava a nota vinda de outro aparelho.
+  if (!(document.activeElement === inp && window._pareiDirty)) inp.value = D['parei_' + todayK] ? String(D['parei_' + todayK]) : '';
 }
 function saveParei(raw) {
   const v = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -8257,8 +8275,12 @@ function saveParei(raw) {
   return true;
 }
 document.addEventListener('change', (ev) => {
-  if (ev.target && ev.target.id === 'pareiIn') { try { saveParei(ev.target.value); renderParei(); } catch {} }
+  if (ev.target && ev.target.id === 'pareiIn') { window._pareiDirty = false; try { saveParei(ev.target.value); renderParei(); } catch {} }
 });
+document.addEventListener('input', (ev) => { if (ev.target && ev.target.id === 'pareiIn') window._pareiDirty = true; });
+document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'pareiIn') window._pareiDirty = false; });
+// toque na nota de ontem abre/fecha o texto inteiro (só leitura, não grava nada)
+document.addEventListener('click', (ev) => { const p = ev.target && ev.target.closest && ev.target.closest('#pareiPrev'); if (p) p.classList.toggle('open'); });
 
 // re-render pulado enquanto a lista estava aberta é refeito quando ela fecha
 document.addEventListener('focusout', (ev) => { if (ev.target && ev.target.id === 'tagPick') setTimeout(renderTagPick, 0); });

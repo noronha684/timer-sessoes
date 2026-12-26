@@ -26,7 +26,7 @@ wrangler deploy                        # app  → timer.gnoronha.app
 wrangler deploy -c wrangler.api.jsonc  # API  (só quando mexer no worker.js)
 ```
 - O GitHub **não deploya** nada (o Workers Builds foi desconectado). GitHub = backup do código.
-- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v175** em 25/dez/2026).
+- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v177** em 26/dez/2026).
 - O SW tem um **cache permanente `CDN_CACHE`** (fontes + Firebase SDK) que sobrevive a bumps — NÃO apagá-lo no activate (era isso que causava primeira abertura de 3–5 min pós-deploy: re-download de 3 CDNs com DNS de roteador ruim). Imutáveis (woff2/firebasejs) = cache-first puro; CSS do Google Fonts = stale-while-revalidate em modo CORS (opaque nunca entra). **Se mudar a versão do firebasejs no index.html, atualizar `FIREBASEJS_VER` no service-worker.js** (poda das versões velhas no activate).
 - Segredos da API (todos já setados; `wrangler deploy` preserva): `WHOOP_CLIENT_SECRET`, `ANTHROPIC_API_KEY` (usado pelo `/api/suggest-week`; sem ele o endpoint responde 501) e `OWNER_UID` (trava a API ao uid do dono — outros uids levam 403). `wrangler secret put <NOME> -c wrangler.api.jsonc`.
 - Rollback rápido da API: `wrangler rollback -c wrangler.api.jsonc`.
@@ -159,6 +159,15 @@ Saiu da rodada "estratégias da net" (4 frentes pesquisadas + conferência céti
 - **Chave do tópico sem a estimativa** faz `X ~4h` e `X ~3h` na mesma semana dividirem feito/dia. Aceito (não separar agora); `h2MoveTopic` só apaga o feito se nenhum irmão ficou com a mesma chave.
 - **Seletor "Em quê?":** é refeito no pull (`applyServerSnapshot`), no `refreshWhoami`, no próprio `change` (escolha que saiu do plano volta para "sem etiqueta" na frente do usuário) e no `focusout`; lista também as entregas com dia marcado MAIS ADIANTE na semana (`h2DayPlanEntries().ahead`, que só ele usa); e **vence a subcategoria** escolhida no seletor de categoria. Só o ▶ do plano tem precedência (`window._dpPlayTag`, consumido no início do handler do `startBtn`).
 - Já existiam: âncora comparava o texto cru (acrescentar `~5h` tirava o destaque) e o chip da categoria ficava com a etiqueta da sessão anterior (`updateCategoryLabel()` no fim da sessão).
+
+## Duração padrão de 60 min e revisão independente da v174 (26/dez/26, SW v176 e v177)
+- **v176:** a sessão abre em **60 min** (era 50; pedido do dono). O padrão vive em TRÊS lugares que têm de andar juntos: `state.durationMs`/`remainingMs`, o texto de `#durationValue` e o de `#display` no HTML; mais o atalho do PWA no `manifest.json` (`?quickstart=60`). As pílulas continuam 25/50/60 e a bandeja da casca desktop também. A duração não é persistida: toda abertura volta ao padrão.
+- **v177 (revisão da v174, 4 agentes, 7 achados: 4 confirmados, 1 já corrigido na v175, 2 derrubados):**
+  - **Tracker, toque errado tem volta:** desmarcar `modelo`/`nota` continua apagando a hora, mas guarda `{at, t}` em `modeloUndo`/`notaUndo` na própria linha; re-marcar em até **10 min** devolve a hora que estava lá (ou nenhuma, na linha antiga). Depois disso carimba agora. Sem isso, um toque no alvo de 13px virava "fora do prazo" para sempre e falsificava o KR de 48h.
+  - **Tracker, `.earn-end`:** status e × são UM item flex (quebram juntos); o × sozinho caía órfão na 2ª linha em 360–412px.
+  - **"Onde parei", guarda do campo:** é "está digitando" (`window._pareiDirty`, ligado no `input`, desligado no `change` e no `focusout`), não "tem foco". O foco fica retido depois do Enter; com a guarda antiga o campo amanhecia com a nota de ontem e não mostrava a nota vinda de outro aparelho.
+  - **"Parei em":** rótulo na mesma linha, no máximo 2 linhas (`-webkit-line-clamp`), toque abre inteira (`.open`). Nota longa empurrava o Iniciar para fora da dobra em 360x740.
+  - **Derrubado de propósito:** `weekSummaryText` casa a semana por `w.s === segunda` e isso FICA. O campo do plano pede segunda-feira; casar por intervalo rotularia a semana errada quando o início não é segunda.
 
 ## Pendências conhecidas
 - Ativar **Email/Password** no console do Firebase (Google já funciona): Authentication → Sign-in method → Email/Password → Enable. (Único item não-código da rodada de 31/jul.)

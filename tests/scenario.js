@@ -535,6 +535,50 @@
                 at('2026-12-25T12:00:00');
                 const F3 = h2FechamentoData();
                 t('fechamento: plano distante não inverte o período', F3.start === '2026-06-29' && F3.endCap === '2026-12-25' && F3.weeks.length === 26);
+                // ===== estimativa por tópico (v173) =====
+                at('2027-01-06T10:00:00'); // quarta da semana 1
+                const kA = h2TopicKey(1, 'Bloco A ~3h');
+                const sA = 't' + kA.slice(kA.lastIndexOf('_') + 1);
+                const spE = h2TopicSplit('Bloco B ~2,5h');
+                t('estimativa: "~2,5h" no fim da linha vira 2,5 e sai do texto', spE.est === 2.5 && spE.txt === 'Bloco B' && h2TopicSplit('Sem nada').est === 0 && h2TopicSplit('~3h').est === 0);
+                t('estimativa: mudar a estimativa não muda a chave do feito', kA === h2TopicKey(1, 'Bloco A ~8h') && kA === h2TopicKey(1, 'Bloco A'));
+                const planE = { planStart: '2027-01-04', planWeeks: 26, wkw_1: 'Bloco A ~3h\nBloco B ~2,5h\nBloco C ~1h\nBloco D', wkw_2: 'Outro ~10h' };
+                planE['wkday_1_' + sA] = '2027-01-05'; // terça: ontem
+                localStorage.setItem('timerH2Plan', JSON.stringify(planE)); h2ApplyPlanConfig();
+                const tmpE = document.createElement('div'); tmpE.innerHTML = h2WkTopicsHtml(planE.wkw_1, 1);
+                const sp1 = tmpE.querySelector('.wk-topic span:not(.wk-drag)');
+                t('estimativa: o texto cru do tópico fica intacto no 1º span', !!sp1 && sp1.textContent.trim() === 'Bloco A ~3h' && !!tmpE.querySelector('.wk-est'));
+                const E1 = h2DayPlanEntries({ wknd: true });
+                t('plano de hoje: bloco com dia que já passou vira atrasado', E1.late.length === 1 && E1.late[0].text === 'Bloco A ~3h' && !E1.today.some(e => e.text === 'Bloco A ~3h'));
+                localStorage.setItem('timerTagPick', 'Bloco A');
+                renderDayPlan();
+                const selE = $('#tagPick');
+                t('etiqueta: seletor lista as entregas abertas e guarda a escolha', !!selE && selE.style.display !== 'none' && selE.value === 'Bloco A' && h2PickedTag() === 'Bloco A');
+                const cardE = $('#dayPlanCard');
+                t('plano de hoje: seção Atrasados aparece com a estimativa em chip', !!cardE && /Atrasados/.test(cardE.textContent) && !!cardE.querySelector('.dp-est') && ![...cardE.querySelectorAll('.dp-text')].some(el => /~\d/.test(el.textContent)));
+                // sessões etiquetadas → real por tópico, carga da semana e fator pessoal
+                const sessE = { '2027-01-05': [
+                  { category: 'Trabalho', durationMs: 6 * 3600000, subcategory: 'Bloco A', at: new Date('2027-01-05T15:00:00').getTime() },
+                  { category: 'Trabalho', durationMs: 5 * 3600000, subcategory: 'Bloco B', at: new Date('2027-01-05T20:00:00').getTime() },
+                  { category: 'Trabalho', durationMs: 2 * 3600000, subcategory: 'Bloco C', at: new Date('2027-01-05T22:00:00').getTime() }] };
+                localStorage.setItem('timerSessions', JSON.stringify(sessE));
+                const D5 = loadH2();
+                ['Bloco A ~3h', 'Bloco B ~2,5h', 'Bloco C ~1h'].forEach(x => { D5[h2TopicKey(1, x)] = true; });
+                localStorage.setItem('timerH2Plan', JSON.stringify(D5));
+                const rE = h2EstRows(), fE = h2EstFactor(rE);
+                t('estimativa: fator pessoal = real ÷ estimado nos concluídos', !!fE && fE.n === 3 && Math.abs(fE.f - 13 / 6.5) < 1e-9);
+                const secE = h2SecPlano(loadH2());
+                t('estimativa: semana mostra a carga estimada e o resumo do plano', /estimado 6,5h/.test(secE) && /estimado 10h/.test(secE) && /Plano: 16,5h estimadas/.test(secE) && /1 sem estimativa/.test(secE));
+                t('plano de hoje: concluído sai dos atrasados e da lista de etiquetas', h2DayPlanEntries({ wknd: true }).late.length === 0 && h2PickedTag() === '');
+                // sábado: o card e o seletor ainda enxergam a semana; o uso padrão segue seg–sex
+                at('2027-01-09T10:00:00');
+                const Es = h2DayPlanEntries({ wknd: true }), Ed = h2DayPlanEntries();
+                t('plano de hoje: sábado ainda enxerga a semana que fechou', !!Es && Es.inWindow && Es.n === 1 && !!Ed && !Ed.inWindow);
+                // semana seguinte: tópico aberto da anterior aparece como atrasado, com a semana dele
+                at('2027-01-12T10:00:00');
+                const E2 = h2DayPlanEntries({ wknd: true });
+                t('plano de hoje: tópico aberto da semana anterior aparece como atrasado', E2.n === 2 && E2.late.some(e => e.text === 'Bloco D' && e.n === 1));
+                localStorage.removeItem('timerTagPick');
               } finally {
                 pushToCloud = realPush;
                 lastPushedSessionAt = keepCur;

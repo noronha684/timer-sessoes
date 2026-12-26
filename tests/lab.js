@@ -19,11 +19,15 @@
 //   --tab NOME          timer | plano | history | agenda | cal | semestre.
 //   --h2 SECAO          seção da aba Semestre (okrs, cobertura, tiers, scorecard, calendario,
 //                       regulatorio, plano, fechamento).
-//   --eval JS           expressão/trecho avaliado depois de carregar (pode ser async).
+//   PASSOS (rodam NA ORDEM em que aparecem na linha de comando, e podem se repetir):
+//   --eval JS           expressão/trecho avaliado na página (pode ser async). O valor de cada
+//                       --eval sai em "eval" (um só) ou "evals" (lista, na ordem).
 //   --eval-file ARQ     idem, lido de arquivo.
-//   --advance DURAÇÃO   avança o relógio simulado depois de carregar ("30:00", "02:00:00").
-//   --wait MS           espera extra antes do screenshot (padrão 600).
-//   --shot ARQ.png      screenshot (use --full para a página inteira).
+//   --advance DURAÇÃO   avança o relógio simulado ("30:00", "02:00:00"); exige --date.
+//   --click SELETOR     clique real (com gesto do usuário) no primeiro elemento que casa.
+//   --wait MS           espera real em ms (deixa timers e renders assentarem).
+//   --shot ARQ.png      screenshot naquele ponto (use --full para a página inteira).
+//   Ex.: --eval "document.querySelector('#startBtn').click()" --advance 12:00 --shot a.png
 //   --smoke             injeta tests/scenario.js e imprime o resultado dos cenários.
 //   --standalone        simula PWA instalado (display-mode: standalone + navigator.standalone).
 //   --keep              não apaga o fixture temporário (imprime o caminho).
@@ -63,7 +67,9 @@ function buildFixture({ seed, seedFile, guest, smoke, standalone }) {
   if (standalone) head += "\n;(function(){try{Object.defineProperty(navigator,'standalone',{get:()=>true});}catch(e){}const mm=window.matchMedia.bind(window);window.matchMedia=function(q){const r=mm(q);if(/display-mode:\\s*standalone/.test(q)){return {matches:true,media:q,onchange:null,addListener(){},removeListener(){},addEventListener(){},removeEventListener(){},dispatchEvent(){return false;}};}return r;};})();";
   if (seed === 'realista') head += '\n' + fs.readFileSync(path.join(__dirname, 'seed-realista.js'), 'utf8');
   if (seedFile) head += '\n' + fs.readFileSync(path.resolve(seedFile), 'utf8');
-  html = html.replace('<head>', '<head>\n<script>/* LAB STUB + SEED */\n' + head + '\n</script>');
+  // <base>: o fixture mora em tests/.lab/, mas ícones, manifest e vendor/ continuam vindo de public/
+  const base = '<base href="file://' + path.join(ROOT, 'public').replace(/\\/g, '/') + '/">';
+  html = html.replace('<head>', '<head>\n' + base + '\n<script>/* LAB STUB + SEED */\n' + head + '\n</script>');
   if (smoke) {
     const sc = fs.readFileSync(path.join(__dirname, 'scenario.js'), 'utf8');
     html = html.replace('</body>', '<script>/* SMOKE SCENARIO */\n' + sc + '\n</script>\n</body>');
@@ -111,32 +117,48 @@ function buildFixture({ seed, seedFile, guest, smoke, standalone }) {
     if (tab) await page.evaluate((t) => { const el = document.querySelector('.tab[data-panel="' + t + '"]'); if (el && !el.classList.contains('active')) el.click(); }, tab);
     const h2 = opt('h2');
     if (h2) await page.evaluate((s) => { const el = document.querySelector('[data-h2sec="' + s + '"]'); if (el) el.click(); }, h2);
-    if (opt('advance')) await page.clock.fastForward(opt('advance'));
-    let evalResult;
-    const code = opt('eval-file') ? fs.readFileSync(path.resolve(opt('eval-file')), 'utf8') : opt('eval');
-    if (code) {
-      evalResult = await page.evaluate(async (src) => {
-        try {
-          const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
-          let fn;
-          try { fn = new AsyncFn('return (' + src + '\n);'); } catch { fn = new AsyncFn(src); }
-          const v = await fn();
-          return v === undefined ? null : JSON.parse(JSON.stringify(v));
-        } catch (e) { return { __evalError: String(e && e.stack || e).slice(0, 800) }; }
-      }, code);
+    const runEval = (src) => page.evaluate(async (src) => {
+      try {
+        const AsyncFn = Object.getPrototypeOf(async function () {}).constructor;
+        let fn;
+        try { fn = new AsyncFn('return (' + src + '\n);'); } catch { fn = new AsyncFn(src); }
+        const v = await fn();
+        return v === undefined ? null : JSON.parse(JSON.stringify(v));
+      } catch (e) { return { __evalError: String(e && e.stack || e).slice(0, 800) }; }
+    }, src);
+    const evals = [];
+    let shots = 0;
+    const STEP = new Set(['eval', 'eval-file', 'advance', 'click', 'wait', 'shot']);
+    for (let i = 0; i < argv.length; i++) {
+      const name = argv[i].startsWith('--') ? argv[i].slice(2) : '';
+      if (!STEP.has(name)) continue;
+      const val = argv[++i];
+      if (name === 'eval') evals.push(await runEval(val));
+      else if (name === 'eval-file') evals.push(await runEval(fs.readFileSync(path.resolve(val), 'utf8')));
+      else if (name === 'advance') {
+        if (!dateArg) { console.error('lab: --advance exige --date'); process.exit(2); }
+        await page.clock.fastForward(val);
+        await page.waitForTimeout(120);
+      }
+      else if (name === 'click') await page.click(val, { timeout: 5000 }).catch((e) => errors.push('click ' + val + ': ' + String(e.message).split('\n')[0]));
+      else if (name === 'wait') await page.waitForTimeout(+val || 0);
+      else if (name === 'shot') {
+        if (!shots) await page.waitForTimeout(600);
+        const out = path.resolve(val);
+        await page.screenshot({ path: out, fullPage: flag('full') });
+        console.error('screenshot:', out);
+        shots++;
+      }
     }
+    const code = evals.length > 0;
+    const evalResult = evals.length === 1 ? evals[0] : evals;
     let smoke = null;
     if (flag('smoke')) {
       // os cenários usam sleeps reais: com o relógio simulado o tempo corre normalmente
       await page.waitForFunction(() => { const el = document.getElementById('smokeResult'); return el && el.textContent.trim().length > 2; }, null, { timeout: 120000 }).catch(() => {});
       smoke = await page.evaluate(() => { const el = document.getElementById('smokeResult'); try { return el ? JSON.parse(el.textContent) : null; } catch { return { raw: el && el.textContent.slice(0, 400) }; } });
     }
-    await page.waitForTimeout(+opt('wait', 600));
-    if (opt('shot')) {
-      const out = path.resolve(opt('shot'));
-      await page.screenshot({ path: out, fullPage: flag('full') });
-      console.error('screenshot:', out);
-    }
+    if (!shots) await page.waitForTimeout(300);
     const metrics = await page.evaluate(() => ({
       now: new Date().toString(),
       url: location.search,
@@ -145,7 +167,7 @@ function buildFixture({ seed, seedFile, guest, smoke, standalone }) {
       fontsLoaded: document.fonts ? [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family).filter((v, i, a) => a.indexOf(v) === i) : [],
     }));
     const outObj = { metrics, errors, console: logs.slice(0, 40) };
-    if (code) outObj.eval = evalResult;
+    if (code) outObj[evals.length === 1 ? 'eval' : 'evals'] = evalResult;
     if (smoke) outObj.smoke = smoke.fail ? { ok: smoke.ok, pass: Array.isArray(smoke.pass) ? smoke.pass.length : smoke.pass, fail: smoke.fail } : smoke;
     console.log(JSON.stringify(outObj, null, 1));
     await browser.close();

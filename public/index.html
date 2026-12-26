@@ -2793,7 +2793,7 @@ window.firebaseConfig = {
 
       <div class="picker">
         <button class="picker-arrow" id="durationUp" aria-label="Aumentar"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-        <div class="picker-num-row"><span class="picker-value" id="durationValue">50</span><span class="picker-label">min</span></div>
+        <div class="picker-num-row"><span class="picker-value" id="durationValue">60</span><span class="picker-label">min</span></div>
         <button class="picker-arrow" id="durationDown" aria-label="Diminuir"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       </div>
 
@@ -2830,7 +2830,7 @@ window.firebaseConfig = {
           <circle class="ring-progress" id="ringProgress" cx="100" cy="100" r="90"/>
         </svg>
         <div class="timer-center">
-          <div class="timer-display" id="display">50:00</div>
+          <div class="timer-display" id="display">60:00</div>
           <div class="timer-sub" id="runningSub"></div>
         </div>
       </div>
@@ -3239,8 +3239,8 @@ const overlay = $('#alertOverlay');
 
 const state = {
   category: 'CFA',
-  durationMs: 50 * 60 * 1000,
-  remainingMs: 50 * 60 * 1000,
+  durationMs: 60 * 60 * 1000, // padrão de 60 min (decisão do dono, 26/dez/26); o HTML de #durationValue e #display acompanha
+  remainingMs: 60 * 60 * 1000,
   running: false,
   paused: false,
   startedAt: null,
@@ -3692,7 +3692,7 @@ $('#durationDown').addEventListener('click', () => {
   setDurationMinutes(parseInt(durationValue.textContent) - 5);
 });
 
-// Presets rápidos (25/50/90) — parte do redesign
+// Presets rápidos (25/50/60) — parte do redesign
 function refreshPresetPills() {
   const cur = parseInt(durationValue.textContent);
   document.querySelectorAll('.preset-pill').forEach(b => b.classList.toggle('active', parseInt(b.dataset.preset) === cur));

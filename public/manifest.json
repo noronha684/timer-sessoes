@@ -21,9 +21,9 @@
   ],
   "shortcuts": [
     {
-      "name": "Iniciar sessão de 50 min",
-      "short_name": "Foco 50min",
-      "url": "./?quickstart=50",
+      "name": "Iniciar sessão de 60 min",
+      "short_name": "Foco 60min",
+      "url": "./?quickstart=60",
       "icons": [{ "src": "icon-192.png?v=2", "sizes": "192x192" }]
     },
     {

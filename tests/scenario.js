@@ -16,6 +16,12 @@
     const gate = $$('#authGate');
     t('gate escondido quando autenticado', !!gate && getComputedStyle(gate).display === 'none');
 
+    // 1b) Duração padrão: 60 min, com o seletor, o relógio e a pílula no mesmo valor
+    {
+      const pill = document.querySelector('.preset-pill.active');
+      t('duração padrão é 60 min (estado, seletor, relógio e pílula)', state.durationMs === 60 * 60000 && state.remainingMs === 60 * 60000 && $$('#durationValue').textContent === '60' && /^60:00/.test($$('#display').textContent.trim()) && !!pill && pill.dataset.preset === '60');
+    }
+
     // 2) Start duplo NÃO cria segunda sessão (raiz do bug "não pausa" de 20/jul)
     $$('#startBtn').click();
     await sleep(50);

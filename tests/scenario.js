@@ -579,6 +579,56 @@
                 const E2 = h2DayPlanEntries({ wknd: true });
                 t('plano de hoje: tópico aberto da semana anterior aparece como atrasado', E2.n === 2 && E2.late.some(e => e.text === 'Bloco D' && e.n === 1));
                 localStorage.removeItem('timerTagPick');
+                // ===== v174: tracker com nota e prazo, "onde parei", resumo da semana =====
+                at('2027-02-20T10:00:00'); // sábado da semana 7; release da SBSP3 foi quinta 18/02
+                localStorage.setItem('timerH2Plan', JSON.stringify({
+                  planStart: '2027-01-04', planWeeks: 26, wkw_7: 'Fechar SBSP3 ~4h\nNota SBSP3 ~2h', wkw_8: 'Prévia ENGI11 ~2h',
+                  earnTracker: [
+                    { id: 'n1', tk: 'SBSP3', dt: '2027-02-18', preview: true, call: true, modelo: false, nota: false },
+                    { id: 'n2', tk: 'SAPR11', dt: '2027-02-10', preview: false, call: false, modelo: false, nota: false },
+                    { id: 'n3', tk: 'CPLE3', dt: '2027-02-11', preview: true, call: true, modelo: true },
+                  ],
+                }));
+                h2ApplyPlanConfig();
+                renderEarnTracker();
+                const trk = () => $('#earnTrackerCard');
+                const rowOf = (id) => loadH2().earnTracker.find((r) => r.id === id);
+                const mk = (id, f, on) => { const el = trk().querySelector(`[data-earnid="${id}"][data-earnchk="${f}"]`); el.checked = on; el.dispatchEvent(new Event('change', { bubbles: true })); };
+                t('tracker: quarto check "nota" em cada linha', trk().querySelectorAll('[data-earnchk="nota"]').length === 3);
+                mk('n1', 'modelo', true);
+                t('tracker: modelo sem nota grava a hora e não fecha a linha', rowOf('n1').modelo === true && typeof rowOf('n1').modeloAt === 'number' && !earnInfo(rowOf('n1'), Date.now()).fechado && /nota · vence em/.test(trk().textContent));
+                mk('n1', 'nota', true);
+                t('tracker: modelo + nota antes das 48h = no prazo', earnInfo(rowOf('n1'), Date.now()).res === 'prazo' && /no prazo · 40h/.test(trk().textContent));
+                const S174 = earnStats(loadH2().earnTracker, Date.now());
+                t('tracker: placar no prazo/fora; linha antiga vale sem hora', S174.prazo === 1 && S174.fora === 1 && S174.fechados === 2 && /no prazo 1 de 3 · fora 1/.test(trk().textContent) && /modelo ✓/.test(trk().textContent));
+                at('2027-02-23T10:00:00');
+                renderEarnTracker();
+                mk('n2', 'modelo', true); mk('n2', 'nota', true);
+                t('tracker: fechado depois das 48h conta como fora', earnInfo(rowOf('n2'), Date.now()).res === 'fora' && /fora · \+11d/.test(trk().textContent));
+                mk('n2', 'nota', false);
+                t('tracker: desmarcar apaga a hora', rowOf('n2').notaAt === undefined && rowOf('n2').nota === false && typeof rowOf('n2').modeloAt === 'number');
+                // onde parei
+                at('2027-02-23T18:00:00');
+                renderParei();
+                const pin = $('#pareiIn');
+                pin.value = '  ORVR3 V20 · aba Vital · L120 · conferir   reversões  ';
+                pin.dispatchEvent(new Event('change', { bubbles: true }));
+                t('onde parei: grava a linha do dia no gesto', loadH2()['parei_2027-02-23'] === 'ORVR3 V20 · aba Vital · L120 · conferir reversões' && $('#pareiPrev').style.display === 'none');
+                at('2027-02-24T08:00:00');
+                renderParei();
+                t('onde parei: no dia seguinte aparece acima do iniciar e o campo abre vazio', /Parei em 23\/02/.test($('#pareiPrev').textContent) && /conferir reversões/.test($('#pareiPrev').textContent) && $('#pareiPrev').style.display !== 'none' && $('#pareiIn').value === '');
+                const Dp = loadH2(); Dp['parei_2026-12-01'] = 'velha'; localStorage.setItem('timerH2Plan', JSON.stringify(Dp));
+                saveParei('nota nova');
+                t('onde parei: poda notas com mais de 45 dias no gesto', loadH2()['parei_2026-12-01'] === undefined && loadH2()['parei_2027-02-24'] === 'nota nova' && !!loadH2()['parei_2027-02-23']);
+                t('onde parei: texto igual não regrava', saveParei('nota nova') === false);
+                // resumo da semana
+                at('2027-02-20T12:00:00');
+                const Dw = loadH2(); Dw[h2TopicKey(7, 'Fechar SBSP3 ~4h')] = true; Dw.wkanchor_7 = 'Fechar SBSP3 ~4h';
+                localStorage.setItem('timerH2Plan', JSON.stringify(Dw));
+                const txtW = weekSummaryText(0);
+                t('resumo da semana: semana do plano, tópicos, âncora, balanços e próxima semana', /S7 do plano/.test(txtW) && /Plano: 1 de 2 tópicos feitos · estimado ~6h/.test(txtW) && /Âncora: Fechar SBSP3 \(feita\)/.test(txtW) && /Balanços: no prazo 1 de 3, fora 1/.test(txtW) && /Próxima semana: Prévia ENGI11/.test(txtW));
+                renderWeekReview();
+                t('resumo da semana: botão de copiar na revisão', !!$('#wrCopy'));
               } finally {
                 pushToCloud = realPush;
                 lastPushedSessionAt = keepCur;

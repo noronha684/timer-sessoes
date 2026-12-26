@@ -1082,7 +1082,7 @@ window.firebaseConfig = {
   .wk-anchor-btn.on { opacity: 1; color: var(--warn); }
   .wk-topic.anchor > span:not(.wk-drag) { color: var(--text); font-weight: 600; }
   /* Tracker de balanços */
-  .earn-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
+  .earn-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; row-gap: 4px; padding: 7px 0; border-top: 1px solid var(--border); font-size: 12.5px; }
   .earn-row.done { opacity: 0.55; }
   .earn-tk { font-weight: 600; min-width: 56px; }
   .earn-dt { color: var(--text-subtle); font-variant-numeric: tabular-nums; }
@@ -1096,6 +1096,10 @@ window.firebaseConfig = {
   .earn-st.wait { color: var(--text-subtle); }
   .earn-del { border: none; background: none; color: var(--text-subtle); cursor: pointer; font-size: 14px; padding: 0 2px; }
   .earn-del:hover { color: var(--danger); }
+  .parei-prev { max-width: 340px; margin: 0 auto 14px; padding: 2px 0 2px 10px; border-left: 2px solid var(--border-strong); font-size: 12.5px; line-height: 1.45; color: var(--text-muted); text-align: left; overflow-wrap: anywhere; }
+  .parei-prev b { display: block; margin-bottom: 2px; font-size: 10px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--text-subtle); }
+  .parei-in { display: block; width: 100%; max-width: 340px; margin: 12px auto 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: center; }
+  .parei-in::placeholder { color: var(--text-subtle); }
   /* Por entrega na revisão da semana */
   .wr-sub { color: var(--text-muted); }
   .wr-sub-title { font-size: 10.5px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-subtle); margin-bottom: 6px; }
@@ -2785,6 +2789,7 @@ window.firebaseConfig = {
     <div class="xp-top" id="xpTop" style="display:none" role="button" tabindex="0" title="ver detalhes em Hoje"></div>
     <div class="focus-card" id="focusIdle">
       <div class="focus-eyebrow">Sessão de foco</div>
+      <div class="parei-prev" id="pareiPrev" style="display:none"></div>
 
       <div class="picker">
         <button class="picker-arrow" id="durationUp" aria-label="Aumentar"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -2807,6 +2812,7 @@ window.firebaseConfig = {
       <select class="tag-pick" id="tagPick" style="display:none" aria-label="Em qual entrega do plano vai esta sessão"></select>
 
       <button class="btn-primary" id="startBtn">Iniciar sessão</button>
+      <input type="text" class="parei-in" id="pareiIn" maxlength="200" autocomplete="off" placeholder="Onde parei: arquivo, aba, célula, próximo passo" aria-label="Onde parei hoje: arquivo, aba, célula e próximo passo">
     </div>
 
     <div class="focus-card" id="focusRunning" style="display:none">
@@ -3408,6 +3414,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     if (tab.dataset.panel === 'cal') tabsEl.classList.add('tab-cal');
     if (tab.dataset.panel === 'semestre') tabsEl.classList.add('tab-semestre');
     if (tab.dataset.panel === 'timer' && typeof renderTagPick === 'function') { try { renderTagPick(); } catch {} }
+    if (tab.dataset.panel === 'timer' && typeof renderParei === 'function') { try { renderParei(); } catch {} }
     if (tab.dataset.panel === 'plano') renderPlano();
     if (tab.dataset.panel === 'history') renderHistory();
     if (tab.dataset.panel === 'agenda') renderAgenda();
@@ -7598,6 +7605,31 @@ function renderPlano() {
 // ===== Balanços: tracker de releases com relógio de 48h (KR1.1: Tier 1 em ≤48h) =====
 // Lista editável (name + data do release) com preview/call/modelo; o relógio corre a
 // partir das 18h do dia do release (pós-pregão). Persiste em h2Plan.earnTracker (sync).
+// Prazo do KR: 48h corridas a partir das 18h do dia do release.
+function earnDeadline(r) { return r && r.dt ? new Date(r.dt + 'T18:00:00').getTime() + 48 * 3600 * 1000 : null; }
+// Linha FECHADA = modelo + nota (v174). A hora de cada check é gravada no gesto (modeloAt /
+// notaAt) e é ela que diz se fechou dentro das 48h. Linha ANTIGA (modelo marcado antes da
+// v174: sem hora e sem o campo nota) segue valendo só pelo modelo, sem adivinhar o prazo.
+function earnInfo(r, now) {
+  const dl = earnDeadline(r);
+  const legado = !!r.modelo && r.nota === undefined && !r.modeloAt;
+  const fechado = legado || (!!r.modelo && !!r.nota);
+  const at = (fechado && !legado && r.modeloAt && r.notaAt) ? Math.max(r.modeloAt, r.notaAt) : null;
+  let res = 'aberto'; // aberto | prazo | fora | semhora
+  if (fechado) res = (at != null && dl != null) ? (at <= dl ? 'prazo' : 'fora') : 'semhora';
+  else if (dl != null && now > dl) res = 'fora';
+  return { dl, legado, fechado, at, res };
+}
+function earnStats(list, now) {
+  const s = { n: 0, prazo: 0, fora: 0, fechados: 0 };
+  for (const r of (list || [])) {
+    const i = earnInfo(r, now);
+    s.n++;
+    if (i.fechado) s.fechados++;
+    if (i.res === 'prazo') s.prazo++; else if (i.res === 'fora') s.fora++;
+  }
+  return s;
+}
 function renderEarnTracker() {
   const c = $('#earnTrackerCard');
   if (!c) return;
@@ -7607,26 +7639,35 @@ function renderEarnTracker() {
   const todayK = dateKey(new Date());
   const rows = list.map(r => {
     let st = '', cls = '';
-    if (r.modelo) { st = 'modelo ✓'; cls = 'ok'; }
-    else if (r.dt && todayK < r.dt) {
+    const inf = earnInfo(r, Date.now());
+    const falta = r.modelo ? 'nota · ' : ''; // modelo pronto, falta a nota: o relógio segue
+    if (inf.fechado) {
+      if (inf.res === 'prazo') { st = 'no prazo · ' + Math.max(0, Math.round((inf.at - (inf.dl - 48 * 3600000)) / 3600000)) + 'h'; cls = 'ok'; }
+      else if (inf.res === 'fora') { st = 'fora · +' + Math.max(1, Math.ceil((inf.at - inf.dl) / 86400000)) + 'd'; cls = 'late'; }
+      else { st = inf.legado ? 'modelo ✓' : 'fechado ✓'; cls = 'ok'; }
+    } else if (r.dt && todayK < r.dt) {
       const dd = Math.round((new Date(r.dt + 'T00:00:00') - new Date(todayK + 'T00:00:00')) / 86400000);
       st = 'D-' + dd; cls = 'wait';
     } else if (r.dt) {
-      const deadline = new Date(r.dt + 'T18:00:00').getTime() + 48 * 3600 * 1000;
-      const hLeft = Math.ceil((deadline - Date.now()) / 3600000);
-      if (hLeft < 0) { st = 'estourou ' + Math.abs(Math.floor(hLeft / 24)) + 'd'; cls = 'late'; }
-      else { st = 'vence em ' + (hLeft >= 24 ? Math.ceil(hLeft / 24) + 'd' : hLeft + 'h'); cls = 'due'; }
+      const hLeft = Math.ceil((inf.dl - Date.now()) / 3600000);
+      if (hLeft < 0) { st = falta + 'estourou ' + Math.abs(Math.floor(hLeft / 24)) + 'd'; cls = 'late'; }
+      else { st = falta + 'vence em ' + (hLeft >= 24 ? Math.ceil(hLeft / 24) + 'd' : hLeft + 'h'); cls = 'due'; }
     }
     const chk = (f, lbl) => `<label class="earn-chk${r[f] ? ' on' : ''}" title="${lbl}"><input type="checkbox" data-earnchk="${f}" data-earnid="${r.id}"${r[f] ? ' checked' : ''}>${lbl}</label>`;
-    return `<div class="earn-row${r.modelo ? ' done' : ''}">
+    return `<div class="earn-row${inf.fechado ? ' done' : ''}">
       <span class="earn-tk">${escapeHtml(r.tk)}</span>
       <span class="earn-dt">${r.dt ? r.dt.slice(8, 10) + '/' + r.dt.slice(5, 7) : '—'}</span>
-      ${chk('preview', 'prev')}${chk('call', 'call')}${chk('modelo', 'modelo')}
+      ${chk('preview', 'prev')}${chk('call', 'call')}${chk('modelo', 'modelo')}${chk('nota', 'nota')}
       <span class="earn-st ${cls}">${st}</span>
       <button class="earn-del" data-earndel="${r.id}" aria-label="Remover">×</button>
     </div>`;
   }).join('');
-  const doneN = list.filter(r => r.modelo).length;
+  // Placar do KR lido direto: no prazo X de N (fora Z). Sem nenhuma linha com hora ainda
+  // (só linhas antigas ou nada vencido), mostra apenas quantas estão fechadas.
+  const ES = earnStats(list, Date.now());
+  const earnPlacar = (ES.prazo + ES.fora) > 0
+    ? `no prazo ${ES.prazo} de ${ES.n}${ES.fora ? ' · fora ' + ES.fora : ''}`
+    : `${ES.fechados}/${ES.n} fechados`;
   // Datas da temporada já cadastradas na Cobertura que ainda não estão aqui (dono; só por gesto)
   const season = h2SeasonNow();
   // "já está aqui" = mesmo name com data a até 45 dias da tabela (release remarcado à mão não
@@ -7649,9 +7690,9 @@ function renderEarnTracker() {
   c.innerHTML = `
     <div class="dp-head">
       <div class="dp-title">Balanços · ${season}</div>
-      ${list.length ? `<div class="dp-progress${doneN === list.length ? ' all' : ''}">${doneN}/${list.length} modelos</div>` : ''}
+      ${list.length ? `<div class="dp-progress${ES.fechados === list.length && !ES.fora ? ' all' : ''}">${earnPlacar}</div>` : ''}
     </div>
-    ${rows || '<div class="dp-empty">Adicione os releases (name + data) — o relógio de 48h corre das 18h do dia do release.</div>'}
+    ${rows || '<div class="dp-empty">Adicione os releases (name + data) — o relógio de 48h corre das 18h do dia do release e fecha com modelo + nota.</div>'}
     <div class="todo-add-row">
       <input type="text" id="earnTk" class="new-cat-input" placeholder="Name (ex.: EQTL3)" maxlength="12" style="flex:0 0 110px">
       <input type="date" id="earnDt" class="new-cat-input" style="flex:1">
@@ -7664,7 +7705,7 @@ function renderEarnTracker() {
     const dt = c.querySelector('#earnDt').value;
     if (!tk || !dt) return;
     const arr = (Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).slice();
-    arr.push({ id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), tk, dt, preview: false, call: false, modelo: false });
+    arr.push({ id: 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), tk, dt, preview: false, call: false, modelo: false, nota: false });
     saveList(arr);
   });
   const loadBtn = c.querySelector('#earnLoad');
@@ -7673,7 +7714,7 @@ function renderEarnTracker() {
     const arr = (Array.isArray(D.earnTracker) ? D.earnTracker : []).slice();
     pend.forEach((x, i) => {
       if (earnTem(arr, x)) return; // outro device já carregou, ou a data foi remarcada à mão
-      arr.push({ id: 'e' + Date.now().toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 5), tk: x.tk, dt: x.dt, preview: false, call: false, modelo: false });
+      arr.push({ id: 'e' + Date.now().toString(36) + i.toString(36) + Math.random().toString(36).slice(2, 5), tk: x.tk, dt: x.dt, preview: false, call: false, modelo: false, nota: false });
     });
     D.earnTracker = arr;
     D['earnld_' + season] = Array.from(new Set([...(Array.isArray(D['earnld_' + season]) ? D['earnld_' + season] : []), ...Object.keys(H2_EARN_DATES[season] || {})]));
@@ -7683,7 +7724,10 @@ function renderEarnTracker() {
     const arr = (Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).slice();
     const r = arr.find(x => x.id === el.dataset.earnid);
     if (!r) return;
-    r[el.dataset.earnchk] = el.checked;
+    const f = el.dataset.earnchk;
+    r[f] = el.checked;
+    // hora do check (só modelo e nota contam para o prazo); desmarcar apaga a hora
+    if (f === 'modelo' || f === 'nota') { if (el.checked) r[f + 'At'] = Date.now(); else delete r[f + 'At']; }
     saveList(arr);
   }));
   c.querySelectorAll('[data-earndel]').forEach(el => el.addEventListener('click', () => {
@@ -8055,6 +8099,7 @@ function renderDayPlan() {
   const c = $('#dayPlanCard');
   if (!c) return;
   if (typeof renderTagPick === 'function') renderTagPick();
+  if (typeof renderParei === 'function') { try { renderParei(); } catch {} }
   const E = h2DayPlanEntries({ wknd: true });
   if (!E || !E.inWindow) { c.style.display = 'none'; c.innerHTML = ''; return; }
   const doneN = E.today.filter(e => e.done).length;
@@ -8166,6 +8211,45 @@ document.addEventListener('change', (ev) => {
     try { localStorage.setItem('timerTagPick', ev.target.value || ''); } catch {}
     ev.target.blur();
   }
+});
+
+// ===== "Onde parei" (v174) =====
+// Uma linha por dia no doc h2Plan (parei_<dia>), gravada SÓ no gesto (change do campo, na
+// tela do timer). No dia seguinte a última nota aparece acima do botão de iniciar: é a
+// ponte para retomar o modelo sem reabrir tudo. Notas com mais de 45 dias são podadas no
+// próprio gesto (nunca em render).
+function pareiLast(D, todayK) {
+  let best = null;
+  for (const k in D) {
+    if (k.indexOf('parei_') !== 0) continue;
+    const dk = k.slice(6), v = String(D[k] || '').trim();
+    if (v && dk < todayK && (!best || dk > best.dk)) best = { dk, txt: v };
+  }
+  return best;
+}
+function renderParei() {
+  const inp = $('#pareiIn'), prev = $('#pareiPrev');
+  if (!inp || !prev) return;
+  const D = loadH2(), todayK = dateKey(new Date());
+  const last = pareiLast(D, todayK);
+  if (last) {
+    prev.innerHTML = `<b>Parei em ${last.dk.slice(8, 10)}/${last.dk.slice(5, 7)}</b>${escapeHtml(last.txt)}`;
+    prev.style.display = '';
+  } else { prev.style.display = 'none'; prev.textContent = ''; }
+  if (document.activeElement !== inp) inp.value = D['parei_' + todayK] ? String(D['parei_' + todayK]) : '';
+}
+function saveParei(raw) {
+  const v = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const D = loadH2(), k = 'parei_' + dateKey(new Date());
+  if (String(D[k] || '') === v) return false;
+  if (v) D[k] = v; else delete D[k];
+  const lim = dateKey(new Date(Date.now() - 45 * 86400000));
+  for (const kk of Object.keys(D)) if (kk.indexOf('parei_') === 0 && kk.slice(6) < lim) delete D[kk];
+  saveH2(D);
+  return true;
+}
+document.addEventListener('change', (ev) => {
+  if (ev.target && ev.target.id === 'pareiIn') { try { saveParei(ev.target.value); renderParei(); } catch {} }
 });
 
 function renderTasks() {
@@ -8334,6 +8418,57 @@ function mondayOf(date, offsetWeeks = 0) {
   return d;
 }
 
+// Resumo da semana em texto puro (v174): para colar no Notion ou mandar a alguém. Só leitura.
+function weekSummaryText(offset) {
+  const plan = loadWeekPlan(), history = loadHistory(), D = loadH2();
+  const monday = mondayOf(new Date(), offset || 0);
+  let doneMs = 0, planMs = 0, uteis = 0, bat = 0;
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday); d.setDate(d.getDate() + i);
+    const h = history[dateKey(d)] || {};
+    let ms = 0; for (const c in h) ms += h[c];
+    let pm = 0; for (const c in plan) pm += ((plan[c] || [])[i] || 0) * 3600000;
+    doneMs += ms; planMs += pm;
+    if (pm > 0) { uteis++; if (ms >= pm) bat++; }
+  }
+  const sun = new Date(monday); sun.setDate(sun.getDate() + 6);
+  const dm = (d) => String(d.getDate()).padStart(2, '0') + '/' + PT_MONTHS_ABBR[d.getMonth()];
+  const x = H2_WEEKPLAN.find(w => w.s === dateKey(monday));
+  const L = [`Semana ${dm(monday)}–${dm(sun)}${x ? ' · S' + x.n + ' do plano' : ''}`];
+  L.push(`Horas: ${formatDuration(doneMs)}${planMs > 0 ? ` de ${formatDuration(planMs)} (${Math.round(doneMs / planMs * 100)}%) · dias com a meta batida: ${bat} de ${uteis}` : ''}`);
+  if (x) {
+    const rows = h2EstRows().filter(r => r.n === x.n);
+    if (rows.length) {
+      const est = rows.reduce((a, r) => a + (r.est || 0), 0), real = rows.reduce((a, r) => a + (r.rec ? 0 : (r.real || 0)), 0);
+      L.push(`Plano: ${rows.filter(r => r.done).length} de ${rows.length} tópicos feitos${est > 0 ? ` · estimado ~${h2FmtH(est)}, real ${h2FmtH(real)}` : ''}`);
+    }
+    const anc = D['wkanchor_' + x.n];
+    if (anc) L.push(`Âncora: ${h2TopicSplit(anc).txt.trim()} (${D[h2TopicKey(x.n, anc)] ? 'feita' : 'aberta'})`);
+  }
+  const ES = earnStats(Array.isArray(D.earnTracker) ? D.earnTracker : [], Date.now());
+  if (ES.n && (ES.prazo + ES.fora) > 0) L.push(`Balanços: no prazo ${ES.prazo} de ${ES.n}${ES.fora ? ', fora ' + ES.fora : ''}`);
+  if (x) {
+    const nx = H2_WEEKPLAN.find(w => w.n === x.n + 1);
+    if (nx) {
+      const first = D['wkanchor_' + nx.n] || h2WkTopics(D['wkw_' + nx.n] != null ? D['wkw_' + nx.n] : nx.w)[0];
+      if (first) L.push(`Próxima semana: ${h2TopicSplit(first).txt.trim()}`);
+    }
+  }
+  return L.join('\n');
+}
+async function copyPlain(txt) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(txt); ok = true; } catch {}
+  if (!ok) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      ok = document.execCommand('copy'); ta.remove();
+    } catch {}
+  }
+  return ok;
+}
 function renderWeekReview() {
   const card = $('#weekReviewCard');
   if (!card) return;
@@ -8450,8 +8585,15 @@ function renderWeekReview() {
     <div class="wr-days">${daysHtml}</div>
     ${note ? `<div class="wr-note">${note}</div>` : ''}
     ${catsHtml ? `<div class="wr-cats">${catsHtml}</div>` : ''}
-    ${subHtml ? `<div class="wr-cats"><div class="wr-sub-title">Por entrega</div>${subHtml}</div>` : ''}`;
+    ${subHtml ? `<div class="wr-cats"><div class="wr-sub-title">Por entrega</div>${subHtml}</div>` : ''}
+    <button type="button" class="sono-add-btn" id="wrCopy" style="margin-top:12px">Copiar resumo da semana</button>`;
 
+  const wrCopy = card.querySelector('#wrCopy');
+  if (wrCopy) wrCopy.addEventListener('click', async () => {
+    const ok = await copyPlain(weekSummaryText(weekReviewOffset));
+    wrCopy.textContent = ok ? '✓ copiado' : 'não deu — tenta de novo';
+    setTimeout(() => { wrCopy.textContent = 'Copiar resumo da semana'; }, 2000);
+  });
   card.querySelector('#wrPrev').addEventListener('click', () => { weekReviewOffset--; renderWeekReview(); });
   card.querySelector('#wrNext').addEventListener('click', () => { if (weekReviewOffset < 0) { weekReviewOffset++; renderWeekReview(); } });
 }
@@ -10421,6 +10563,7 @@ renderGoals();
 renderBurndown();
 h2ApplyPlanConfig(); // plano gerado (não-dono/config) ou seed do dono
 if (typeof renderTagPick === 'function') { try { renderTagPick(); } catch {} } // seletor "Em quê?" já no boot
+if (typeof renderParei === 'function') { try { renderParei(); } catch {} } // "onde parei" de ontem já no boot
 checkNewRecords(true); // semeia a base dos recordes (silencioso)
 if (!h2IsOwner()) { const st = document.querySelector('[data-panel="semestre"]'); if (st) st.style.display = 'none'; }
 restoreTimerState();

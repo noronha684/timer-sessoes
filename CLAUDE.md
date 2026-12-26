@@ -26,7 +26,7 @@ wrangler deploy                        # app  → timer.gnoronha.app
 wrangler deploy -c wrangler.api.jsonc  # API  (só quando mexer no worker.js)
 ```
 - O GitHub **não deploya** nada (o Workers Builds foi desconectado). GitHub = backup do código.
-- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v172** em 25/dez/2026).
+- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v174** em 25/dez/2026).
 - O SW tem um **cache permanente `CDN_CACHE`** (fontes + Firebase SDK) que sobrevive a bumps — NÃO apagá-lo no activate (era isso que causava primeira abertura de 3–5 min pós-deploy: re-download de 3 CDNs com DNS de roteador ruim). Imutáveis (woff2/firebasejs) = cache-first puro; CSS do Google Fonts = stale-while-revalidate em modo CORS (opaque nunca entra). **Se mudar a versão do firebasejs no index.html, atualizar `FIREBASEJS_VER` no service-worker.js** (poda das versões velhas no activate).
 - Segredos da API (todos já setados; `wrangler deploy` preserva): `WHOOP_CLIENT_SECRET`, `ANTHROPIC_API_KEY` (usado pelo `/api/suggest-week`; sem ele o endpoint responde 501) e `OWNER_UID` (trava a API ao uid do dono — outros uids levam 403). `wrangler secret put <NOME> -c wrangler.api.jsonc`.
 - Rollback rápido da API: `wrangler rollback -c wrangler.api.jsonc`.
@@ -142,6 +142,13 @@ Pedido: "quero que você estime quanto tempo eu demoro pra fazer as coisas". O a
 - **Plano de hoje:** seção **Atrasados** (dia marcado que já passou + tópicos abertos das 3 semanas anteriores; cada linha carrega a semana dela em `data-dpn`, e o feito é gravado lá). `h2DayPlanEntries({wknd:true})` (card e seletor) enxerga a semana também no sábado/domingo; sem a opção, segue seg–sex (`execScoreToday` e afins não mudaram).
 - **Plano semanal:** linha de carga por semana (`estimado × meta da grade × ritmo`; `over` se passar da meta, `tight` se passar do ritmo) e resumo no topo (horas que faltam ÷ ritmo = semanas). `h2Ritmo()` = média das últimas 8 semanas fechadas com registro. **Fator pessoal** (`h2EstFactor`) = real ÷ estimado nos tópicos concluídos com os dois números; só aparece com 3+.
 - Item recorrente fica fora do fator e do "feito" (a mesma etiqueta vale pra várias semanas).
+
+## Pesquisa aplicada: prazo do tracker, "onde parei", resumo da semana (25/dez/26, SW v174)
+Saiu da rodada "estratégias da net" (4 frentes pesquisadas + conferência cética). Só o que tinha evidência e cabia sem decisão do dono.
+- **Tracker de balanços:** quarto check **nota**; a HORA de `modelo` e `nota` é gravada no gesto (`modeloAt`/`notaAt`; desmarcar apaga). Linha **fechada = modelo + nota**; `earnInfo(r, now)` devolve `{dl, legado, fechado, at, res}` com `res` ∈ `aberto | prazo | fora | semhora` e `earnStats` soma o placar (cabeçalho "no prazo X de N · fora Z" — é o KR de 48h lido direto). **Linha antiga** (modelo marcado antes da v174: sem hora e sem o campo `nota`) segue fechada só pelo modelo, como `semhora` — não adivinhar prazo. Modelo pronto sem nota mantém o relógio ("nota · vence em 21h"). `.earn-row` agora quebra linha (4 checks não cabem em 360px).
+- **"Onde parei"** (`#pareiIn` sob o botão de iniciar; `#pareiPrev` acima do seletor de duração): uma linha por dia em `parei_<AAAA-MM-DD>` no doc h2Plan, gravada só no `change` do campo (`saveParei`); a última nota de um dia ANTERIOR aparece no dia seguinte. Poda (>45 dias) acontece no próprio gesto, nunca em render. `renderParei` não mexe no campo enquanto ele tem foco (pull no meio da digitação).
+- **Copiar resumo da semana** (`#wrCopy` na Revisão; `weekSummaryText(offset)`): texto puro com horas × grade, dias com a meta batida, tópicos feitos/estimado/real da semana do plano, âncora, placar dos balanços e a 1ª entrega da semana seguinte. Só leitura; envio é manual.
+- **Ficou de fora de propósito:** piso semanal de 18h (conflita com a decisão do dono de 8h/dia mínimas), lembrete de início (as duas conferências divergem: a 1ª sessão dele já começa às 08:24 na mediana), XP por entrega, e a mudança de "dia ganho" exigir foco (decisão dele: hoje dá para ganhar o dia só com a rotina).
 
 ## Pendências conhecidas
 - Ativar **Email/Password** no console do Firebase (Google já funciona): Authentication → Sign-in method → Email/Password → Enable. (Único item não-código da rodada de 31/jul.)

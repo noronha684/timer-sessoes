@@ -978,7 +978,6 @@ window.firebaseConfig = {
     -webkit-appearance: none; appearance: none;
   }
   .alarm-time-input:focus { outline: none; border-color: var(--accent); }
-  .alarm-time-input::-webkit-calendar-picker-indicator { filter: invert(0.7); }
   .alarm-days { display: flex; gap: 6px; }
   .day-btn {
     flex: 1; padding: 10px 0;
@@ -1714,7 +1713,8 @@ window.firebaseConfig = {
   .plan-h2-title { font-size: 14px; font-weight: 600; color: var(--text); }
   .plan-h2-sub { font-size: 11.5px; color: var(--text-subtle); margin-top: 2px; line-height: 1.4; }
   .plan-h2-arrow { flex: none; color: var(--accent); font-size: 18px; font-weight: 600; }
-  /* Sub-navegação das 7 seções do Semestre (dentro da aba) — quebra em linhas, nada cortado */
+  /* Sub-navegação das 8 seções do Semestre: uma linha rolável no celular e no modo mini; a partir
+     de 700 px quebra em linhas (bloco 2027:estilo), porque mouse não rola faixa horizontal */
   .h2-subnav {
     display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
     gap: 6px; padding: 6px;
@@ -2885,11 +2885,16 @@ window.firebaseConfig = {
   .d2-run-next-txt { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
   .d2-run .btn-pip { align-self: center; flex: none; width: auto; min-height: 44px; margin: -6px 0 0; padding: 0 14px; }
   .d2-run .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  /* Janela baixa: Pausar e Parar não podem cair para fora da dobra. O layout cheio precisa de
-     até ~800 px de altura (a janela padrão da casca desktop tem ~761 úteis; notebook, ~737), então
-     a compactação (anel menor, título do bloco em 2 linhas) vale até 800 px. Só abaixo de 700 px
-     (modo mini da casca, 400x640; celular pequeno) a linha do dia também some: o feito de hoje
-     continua no card Hoje, logo abaixo. */
+  /* Janela baixa: Pausar e Parar (rodando) e Iniciar (parado) não podem cair para fora da dobra.
+     Quatro camadas, medidas no laboratório e no Electron real:
+       até 800 px          anel menor e título do bloco em 2 linhas
+       até 800 px e larga  a janela padrão da casca (1180x800 = ~1164x761 úteis): o 1º bloco da
+                           lista (parado) e o "Modo flutuante" (rodando) entram na tela
+       até 720 px          celular baixo: cartão AGORA compacto
+       até 620 px          modo mini da casca (400x640 = ~384x601 úteis)
+     O cartão vazio tem sempre a altura do cartão com bloco de 1 linha: escolher um bloco não
+     empurra a lista. A linha do dia some abaixo de 700 px rodando e de 620 px parado (o feito de
+     hoje continua no card Hoje, logo abaixo). */
   @media (max-height: 800px) {
     .d2-run-card { gap: 8px; padding: 12px 16px 14px; }
     .d2-run .timer-ring-container { width: clamp(132px, 23vh, 172px); }
@@ -2898,8 +2903,36 @@ window.firebaseConfig = {
     .d2-run-block { margin-top: 2px; padding-top: 12px; gap: 6px; }
     .d2-run-title { font-size: 17px; -webkit-line-clamp: 2; }
   }
+  @media (max-height: 800px) and (min-width: 700px) {
+    #focusRunning.d2-run > .d2-stack { gap: 10px; }
+    #focusRunning.d2-run .d2-run-card { gap: 6px; }
+    #focusRunning.d2-run .btn-pip { min-height: 36px; }
+    #focusIdle.d2-idle > .d2-stack { gap: 10px; }
+    .d2-idle .d2-now { padding: 12px 16px; gap: 6px; }
+    .d2-idle .d2-now-title { min-height: 0; -webkit-line-clamp: 2; }
+    .d2-idle .d2-now-empty { min-height: 49px; } /* título de 1 linha + respiro + linha do real */
+  }
+  @media (max-height: 720px) {
+    #focusIdle.d2-idle > .d2-stack { gap: 12px; }
+    .d2-idle .d2-now { padding: 12px 16px; gap: 6px; }
+    .d2-idle .d2-now-title { font-size: 18px; min-height: 0; -webkit-line-clamp: 1; }
+    .d2-idle .d2-now-empty { min-height: 46px; }
+  }
   @media (max-height: 700px) {
     #focusRunning.d2-run #d2RunDay { display: none; }
+  }
+  @media (max-height: 620px) {
+    .d2-run-card { gap: 6px; padding: 10px 14px 12px; }
+    .d2-run .timer-ring-container { width: clamp(120px, 21vh, 137px); }
+    .d2-run .timer-display { font-size: clamp(36px, 6.7vh, 44px); }
+    .d2-run .timer-display.d2-long { font-size: clamp(29px, 5.3vh, 35px); }
+    .d2-run-block { margin-top: 0; padding-top: 10px; gap: 5px; }
+    .d2-run-title { font-size: 16px; -webkit-line-clamp: 1; }
+    #focusIdle.d2-idle > .d2-stack { gap: 10px; }
+    #focusIdle.d2-idle #d2Day { display: none; }
+    .d2-idle .d2-now { padding: 12px 14px; gap: 6px; }
+    .d2-idle .d2-now-title { font-size: 17px; min-height: 0; -webkit-line-clamp: 1; }
+    .d2-idle .d2-now-empty { min-height: 44px; }
   }
 
   /* --- Plano de hoje (#dayPlanCard, aba Plano) ---
@@ -3065,6 +3098,42 @@ window.firebaseConfig = {
   /* <<< 2027:base */
 
   /* >>> 2027:estilo */
+  /* Controles nativos escuros (barra de rolagem, data/hora, caixas de marcar): sem isto eram os
+     claros do navegador em cima do fundo grafite. */
+  :root { color-scheme: dark; }
+  .earn-chk input { accent-color: var(--accent); } /* marcado saía no azul do navegador */
+  /* Botão e campo não herdam a fonte por padrão: ~55 controles saíam em Arial, até o Iniciar */
+  button, input, select, textarea { font-family: inherit; }
+  ::selection { background: rgba(242,242,240,0.22); color: inherit; }
+  .timer-display, .d2-day, .xp-top, #durationValue { -webkit-user-select: none; user-select: none; }
+  /* "Janeiro de 2027", não "Janeiro De 2027" */
+  .agenda-range { text-transform: none; }
+  .agenda-range::first-letter { text-transform: uppercase; }
+  .h2-sel:focus-visible, .h2-score:focus-visible, .option input[type="checkbox"]:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  /* Resposta ao mouse nos alvos que não tinham nenhuma */
+  @media (hover: hover) {
+    .range-tab:not(.active):hover, .cal-view-toggle button:not(.active):hover, .h2-toggle button:not(.active):hover,
+    .goals-header:hover .goals-chevron, .wait-btn:hover { color: var(--text); }
+    .rot-pill:not(.on):hover, .dl-check:hover, .dp-check:hover .d2-box { border-color: rgba(242,242,240,0.6); }
+    .xp-top:hover .xp-bar { background: rgba(255,255,255,0.14); }
+  }
+  @media (min-width: 700px) {
+    /* As 8 seções à vista (07 e 08 ficavam fora da faixa em qualquer janela menor que 1440) */
+    .h2-subnav { flex-wrap: wrap; overflow-x: visible; scroll-margin-top: 56px; }
+    .tabs { position: sticky; top: 0; z-index: 20; background: var(--bg); }
+  }
+  @media (min-width: 800px) {
+    .cal-event, .cal-plan, .cal-holiday { font-size: 11px; }
+    .range-tabs, .cal-view-toggle { display: inline-flex; width: auto; }
+    .range-tab, .cal-view-toggle button { flex: none; min-width: 120px; }
+    /* 7 dias: barra e rótulo com a mesma largura, no centro (o mês, com 31 barras, não muda) */
+    #chart, #chartLabels { justify-content: center; }
+    #chart .bar-col, #chartLabels > * { max-width: 72px; }
+  }
+  /* Plano semanal e Cobertura em tabela usam a largura da janela */
+  @media (min-width: 1000px) { .h2-sec.h2-wide { max-width: none; } }
   /* <<< 2027:estilo */
 
   /* >>> 2027:plano */
@@ -3330,7 +3399,7 @@ window.firebaseConfig = {
       <div class="chart" id="chart"></div>
       <div class="chart-labels" id="chartLabels"></div>
       <div class="chart-detail" id="chartDetail">
-        <div class="chart-detail-empty">Toque numa barra pra ver os detalhes do dia.</div>
+        <div class="chart-detail-empty">Selecione uma barra pra ver os detalhes do dia.</div>
       </div>
       <div class="chart-legend" id="chartLegend"></div>
     </div>
@@ -3784,6 +3853,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     tab.classList.add('active');
     $('#' + tab.dataset.panel + '-panel').classList.add('active');
+    window.scrollTo(0, 0); // ▶ num bloco com a página rolada deixava o Pausar fora da tela
     const tabsEl = document.querySelector('.tabs');
     tabsEl.classList.remove('tab-plano', 'tab-history', 'tab-agenda', 'tab-cal', 'tab-semestre');
     if (tab.dataset.panel === 'plano') tabsEl.classList.add('tab-plano');
@@ -5191,7 +5261,7 @@ function renderToday() {
       else break;
     }
     if (streak > 0) {
-      streakBadge.textContent = `${streak} ${streak === 1 ? 'dia consecutivo' : 'dias consecutivos'}`;
+      streakBadge.textContent = `${streak} ${streak === 1 ? 'dia' : 'dias seguidos'} com foco`;
       streakBadge.style.display = 'inline-flex';
     } else {
       streakBadge.style.display = 'none';
@@ -5358,7 +5428,7 @@ function getMonthData(offset) {
 function updateChartDetail() {
   const detail = $('#chartDetail');
   if (!selectedDate) {
-    detail.innerHTML = '<div class="chart-detail-empty">Toque numa barra pra ver os detalhes do dia.</div>';
+    detail.innerHTML = '<div class="chart-detail-empty">Selecione uma barra pra ver os detalhes do dia.</div>';
     return;
   }
   const history = loadHistory();
@@ -8770,11 +8840,16 @@ function d2WeekStripHtml(n) {
 }
 // Toque na faixa: dono vai para Semestre > Plano semanal; convidado (sem a aba Semestre) rola até
 // o bloco do plano na própria aba. Só navegação: a seção aberta do Semestre é preferência local.
+// altura da barra de abas quando ela está presa no topo (janela larga): alvo de rolagem desconta
+function tabsStickyH() {
+  const t = document.querySelector('.tabs');
+  return t && getComputedStyle(t).position === 'sticky' ? t.offsetHeight : 0;
+}
 function d2OpenWeekPlan(n) {
   const linha = (root) => (root && n) ? root.querySelector(`tr[data-h2wk="${n}"]`) : null;
   // Rola só a PÁGINA, só na vertical, pelo topo do alvo: scrollIntoView na <tr> rolava também a
   // moldura horizontal da tabela (14 px) e, com block 'center', escondia o topo de uma linha alta.
-  const rola = (el) => { if (!el) return; const y = Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY) - 12); try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch { window.scrollTo(0, y); } };
+  const rola = (el) => { if (!el) return; const y = Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY) - 12 - tabsStickyH()); try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch { window.scrollTo(0, y); } };
   const tb = document.querySelector('.tab[data-panel="semestre"]');
   if (h2IsOwner() && tb && tb.style.display !== 'none') {
     h2Active = 'plano';
@@ -10390,7 +10465,7 @@ function h2SecPlano(D) {
     ${itemRows}
     <button type="button" class="h2-add-btn" id="h2WkAddItem" style="margin-top:10px">+ Adicionar item recorrente</button>
   </div>`;
-  return `<div class="h2-sec">
+  return `<div class="h2-sec h2-wide">
     <div class="h2-eyebrow">execução semana a semana${h2IsOwner() ? ' · ' + h2Sem().short : ''}</div>
     <h1 class="h2-h1">Plano semanal</h1>
     <p class="h2-lead">Uma linha por semana: clique no texto pra escrever os tópicos (um por linha), marque o feito, arraste itens entre semanas — e no calendário, entre dias. Configure o início e o tamanho do plano abaixo.</p>
@@ -10533,7 +10608,7 @@ function h2SecFechamento(D) {
     </div>
     <div class="h2-table-wrap"><table class="h2-table"><thead><tr><th>Categoria</th><th>Total</th><th>Média</th><th>Alvo</th><th>%</th></tr></thead><tbody>${catRows || '<tr><td colspan="5" class="h2-note">sem horas no período</td></tr>'}</tbody></table></div>
     <div class="h2-table-wrap"><table class="h2-table"><thead><tr><th style="text-align:center">Sem.</th><th>Datas</th><th>Tipo</th><th>Horas</th><th style="text-align:center">Feita</th></tr></thead><tbody>${wkRows}</tbody></table></div>
-    ${notes ? `<div class="h2-card-h" style="margin-top:14px">Notas da IA (arquivo do semestre)</div>${notes}` : '<div class="h2-note">Nenhuma nota sell-side gerada ainda — feche semanas na aba Plano.</div>'}
+    ${notes ? `<div class="h2-card-h" style="margin-top:14px">Notas da IA (arquivo do semestre)</div>${notes}` : '<div class="h2-note">Nenhuma nota da IA ainda. Elas nascem quando você marca uma semana como feita em 07 · Plano semanal.</div>'}
   </div>`;
 }
 function bindH2Fechamento(c) {
@@ -11489,7 +11564,7 @@ function h2SecCobertura(D) {
     }).join('');
     body = `<div class="h2-table-wrap"><table class="h2-table" style="min-width:780px"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
   }
-  return `<div class="h2-sec">
+  return `<div class="h2-sec${h2CovView === 'table' ? ' h2-wide' : ''}">
     <div class="h2-eyebrow">02 · universo de cobertura</div>
     <h1 class="h2-h1">Cobertura — Utilities & Infra</h1>
     <p class="h2-lead">Tier = prioridade do mês corrente (<b style="color:var(--text-muted)">${mes}</b>, puxado da "Evolução de tiers"). Marque <b style="color:var(--text-muted)">${q1}/${q2}</b> conforme concluir cada modelo — o Scorecard acompanha a temporada em curso. Status e tese são editáveis. <span style="color:var(--warn)">★</span> = do-zero prioritário.</p>

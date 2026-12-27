@@ -4625,10 +4625,11 @@ function renderExecStrip() {
     const cur = (typeof h2CurrentWeek === 'function') ? h2CurrentWeek() : null;
     if (cur) {
       const D = loadH2();
-      const anc = D['wkanchor_' + cur.n];
+      const anc = h2AnchorOf(cur.n, D);
       if (anc) {
         const done = !!D[h2TopicKey(cur.n, anc)];
-        const short = anc.length > 48 ? anc.slice(0, 47) + '…' : anc;
+        const ancTxt = h2TopicSplit(anc).txt.trim();
+        const short = ancTxt.length > 48 ? ancTxt.slice(0, 47) + '…' : ancTxt;
         parts.push(`⚓ ${escapeHtml(short)} ${done ? '<b>✓</b>' : '· aberta'}`);
       }
     }
@@ -7921,15 +7922,16 @@ function doneTodayMsByCat() {
 // ===== #5 Radar de prazos: datas dentro dos tópicos/itens do plano + eventos do calendário =====
 // Extrai a 1ª data do texto (dd/mm numérico OU dd/mmm). O ano vem da semana do plano a que
 // o texto pertence. Guarda contra falso-positivo tipo "O3/O6/O7" (dia colado a letra).
+function h2DiaExiste(y, mo, d) { const t = new Date(+y, mo - 1, d); return t.getMonth() === mo - 1 && t.getDate() === d; }
 function h2ParseDateInText(txt, year) {
   const s = String(txt || '').toLowerCase();
   let m = s.match(/(?:^|[^\w])(\d{1,2})\/(\d{1,2})(?![\w])/); // dd/mm numérico
   if (m) {
     const d = +m[1], mo = +m[2];
-    if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) return year + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+    if (mo >= 1 && mo <= 12 && h2DiaExiste(year, mo, d)) return year + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
   }
-  m = s.match(/(?:^|[^\w])(\d{1,2})\s*\/?\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)/); // dd/mmm
-  if (m) return year + '-' + H2_MONTH_NUM[m[2]] + '-' + String(+m[1]).padStart(2, '0');
+  m = s.match(/(?:^|[^\w])(\d{1,2})(?:º|o)?\s*(?:\/|de\s+)?\s*(jan(?:eiro)?|fev(?:ereiro)?|mar(?:ço|co)?|abr(?:il)?|mai(?:o)?|jun(?:ho)?|jul(?:ho)?|ago(?:sto)?|set(?:embro)?|out(?:ubro)?|nov(?:embro)?|dez(?:embro)?)(?![a-zà-ú])/); // dd/mmm, dd de mês
+  if (m) { const mo = +H2_MONTH_NUM[m[2].slice(0, 3)], d = +m[1]; if (h2DiaExiste(year, mo, d)) return year + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0'); }
   return null;
 }
 // Data achada num texto de semana vem sem ano: fica o ano que a põe entre 60 dias ANTES e
@@ -8159,9 +8161,9 @@ function renderEarnTracker() {
       const dd = Math.round((new Date(r.dt + 'T00:00:00') - new Date(todayK + 'T00:00:00')) / 86400000);
       st = 'D-' + dd; cls = 'wait';
     } else if (r.dt) {
-      const hLeft = Math.ceil((inf.dl - Date.now()) / 3600000);
-      if (hLeft < 0) { st = falta + 'estourou ' + Math.abs(Math.floor(hLeft / 24)) + 'd'; cls = 'late'; }
-      else { st = falta + 'vence em ' + (hLeft >= 24 ? Math.ceil(hLeft / 24) + 'd' : hLeft + 'h'); cls = 'due'; }
+      const diff = inf.dl - Date.now();
+      if (diff < 0) { const h = Math.floor(-diff / 3600000); st = falta + (h < 1 ? 'estourou agora' : 'estourou ' + (h < 24 ? h + 'h' : Math.floor(h / 24) + 'd')); cls = 'late'; }
+      else { st = falta + 'vence em ' + Math.max(1, Math.ceil(diff / 3600000)) + 'h'; cls = 'due'; }
     }
     const chk = (f, lbl) => `<label class="earn-chk${r[f] ? ' on' : ''}" title="${lbl}"><input type="checkbox" data-earnchk="${f}" data-earnid="${r.id}"${r[f] ? ' checked' : ''}>${lbl}</label>`;
     return `<div class="earn-row${inf.fechado ? ' done' : ''}">
@@ -8254,7 +8256,17 @@ function renderEarnTracker() {
     saveList(arr);
   }));
   c.querySelectorAll('[data-earndel]').forEach(el => el.addEventListener('click', () => {
-    saveList((Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).filter(x => x.id !== el.dataset.earndel));
+    const arr = Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : [];
+    const at = arr.findIndex(x => x.id === el.dataset.earndel);
+    if (at < 0) return;
+    const removed = arr[at];
+    saveList(arr.filter(x => x.id !== removed.id));
+    showUndoToast('removido: ' + String(removed.tk || '').slice(0, 12), () => {
+      const cur = (Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).slice();
+      if (cur.some(x => x.id === removed.id)) return;
+      cur.splice(Math.min(at, cur.length), 0, removed); // volta com as horas de modelo/nota
+      saveList(cur);
+    });
   }));
 }
 
@@ -8620,6 +8632,12 @@ function h2DayPlanEntries(opts) {
       // dia de origem: o marcado na semana dele (mesma regra de validade do add) ou o padrão dela
       const expP = D[h2PlanCalKey(px.n, slugP)];
       latePrev.push({ slug: slugP, text: t, done: false, n: px.n, day: (expP && expP >= px.s && expP <= h2AddDays(px.s, 6)) ? expP : defP });
+    }
+    // tarefa de semana única (card Tarefas) que ficou aberta: recorrente volta sozinho, esta não
+    for (const it of h2WkItemsArr(D)) {
+      if (it.rec !== 'one' || it.draft || !(it.text || '').trim() || !h2ItemAppliesTo(it, px.n, firsts) || D['wkit_' + it.id + '_' + px.n]) continue;
+      const slugI = 'i' + it.id, expI = D[h2PlanCalKey(px.n, slugI)];
+      latePrev.push({ slug: slugI, text: it.text, done: false, n: px.n, day: (expI && expI >= px.s && expI <= h2AddDays(px.s, 6)) ? expI : defP });
     }
   }
   out.late = latePrev.concat(out.late);
@@ -8988,7 +9006,7 @@ function d2DayModel(o) {
   }
   let anchor = null;
   if (inWin) {
-    const D = loadH2(), a = String(D['wkanchor_' + E.n] || '').trim();
+    const D = loadH2(), a = String(h2AnchorOf(E.n, D) || '').trim();
     if (a) anchor = { txt: h2TopicSplit(a).txt.trim(), done: !!D[h2TopicKey(E.n, a)] };
   }
   return { label: d2DayLabel(now), doneMs, targetMs, blocks, pick, anchor, opts, tag };
@@ -9460,7 +9478,7 @@ function weekSummaryText(offset) {
       const est = rows.reduce((a, r) => a + (r.est || 0), 0), real = rows.reduce((a, r) => a + (r.rec ? 0 : (r.real || 0)), 0);
       L.push(`Plano: ${rows.filter(r => r.done).length} de ${rows.length} tópicos feitos${est > 0 ? ` · estimado ~${h2FmtH(est)}, real ${h2FmtH(real)}` : ''}`);
     }
-    const anc = D['wkanchor_' + x.n];
+    const anc = h2AnchorOf(x.n, D);
     if (anc) L.push(`Âncora: ${h2TopicSplit(anc).txt.trim()} (${D[h2TopicKey(x.n, anc)] ? 'feita' : 'aberta'})`);
   }
   const ES = earnStats(Array.isArray(D.earnTracker) ? D.earnTracker : [], Date.now());
@@ -9468,7 +9486,7 @@ function weekSummaryText(offset) {
   if (x) {
     const nx = H2_WEEKPLAN.find(w => w.n === x.n + 1);
     if (nx) {
-      const first = D['wkanchor_' + nx.n] || h2WkTopics(D['wkw_' + nx.n] != null ? D['wkw_' + nx.n] : nx.w)[0];
+      const first = h2AnchorOf(nx.n, D) || h2WkTopics(D['wkw_' + nx.n] != null ? D['wkw_' + nx.n] : nx.w)[0];
       if (first) L.push(`Próxima semana: ${h2TopicSplit(first).txt.trim()}`);
     }
   }
@@ -9577,10 +9595,11 @@ function renderWeekReview() {
   // Por entrega: horas da semana agrupadas pela ETIQUETA da sessão (subcategoria —
   // nasce do ▶ no plano). Responde "pra onde foram as horas?" no nível que importa.
   const sessAll = loadSessions();
-  const subTot = {};
+  const subTot = {}, Dal = loadH2();
+  const tagAtual = (t) => { t = String(t).trim(); const p = Dal['tagal_' + t]; return (p && !h2TagInPlan(Dal, t)) ? p : t; };
   for (const day of days) {
     for (const s of (sessAll[day.dk] || [])) {
-      if (s.subcategory) subTot[s.subcategory] = (subTot[s.subcategory] || 0) + s.durationMs;
+      if (s.subcategory) { const tg = tagAtual(s.subcategory); subTot[tg] = (subTot[tg] || 0) + s.durationMs; }
     }
   }
   // estimado × real: a etiqueta que bate com um tópico estimado mostra o total já gasto nele
@@ -9987,7 +10006,8 @@ function h2BuildWeeks(startKey, count) {
 }
 function h2ApplyPlanConfig() {
   const D = loadH2();
-  const start = (typeof D.planStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(D.planStart)) ? D.planStart : null;
+  const start0 = (typeof D.planStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(D.planStart)) ? D.planStart : null;
+  const start = start0 ? dateKey(mondayOf(new Date(start0 + 'T00:00:00'))) : null; // doc antigo com dia que não é segunda
   const count = Math.min(52, Math.max(4, parseInt(D.planWeeks, 10) || 26));
   if (!start && h2IsOwner()) {
     if (_h2CustomPlan) { H2_WEEKPLAN.length = 0; H2_WEEKPLAN.push(...H2_WEEKPLAN_SEED); _h2CustomPlan = false; }
@@ -10035,18 +10055,11 @@ function h2ItemAppliesTo(it, n, firsts) {
   if (it.skip && it.skip[n]) return false;
   return h2ItemAppliesToBase(it, n, firsts);
 }
-// Texto da semana em tópicos: uma linha = um tópico; textos antigos (parágrafo único,
-// ex.: overrides salvos antes desta versão) são divididos por sentença só na exibição.
-// Lookbehind via new RegExp em try/catch: como literal, o parse error derrubaria o
-// script inteiro em Safari/iOS < 16.4 — assim só degrada (parágrafo vira 1 tópico).
-let _wkSentSplit = null;
-try { _wkSentSplit = new RegExp('(?<=[.!?;])\\s+(?=[A-ZÀ-Ü0-9§("\'“–])', 'u'); } catch { _wkSentSplit = null; }
+// Texto da semana em tópicos: uma linha = um tópico, e só isso. (Até a v178 uma semana de linha
+// única era partida por pontuação: "Ler a Res. ANEEL 1.000/2021" virava dois tópicos, e arrastar
+// outro tópico para a semana gravava o corte no texto.)
 function h2WkTopics(raw) {
-  const s = String(raw || '').trim();
-  if (!s) return [];
-  if (s.includes('\n')) return s.split('\n').map(t => t.trim()).filter(Boolean);
-  if (_wkSentSplit) return s.split(_wkSentSplit).map(t => t.trim()).filter(Boolean);
-  return [s];
+  return String(raw || '').split('\n').map(t => t.trim()).filter(Boolean);
 }
 // Chave de "feito" por tópico: semana + hash do texto (djb2 base36). Estável a reordenação
 // e à edição das OUTRAS linhas; editar o texto do tópico reseta o check dele (aceitável).
@@ -10065,19 +10078,68 @@ function h2TopicTag(t) { return h2TopicSplit(t).txt.trim().slice(0, 80).trim(); 
 function h2FmtH(h) { return String(Math.round(h * 10) / 10).replace('.', ',') + 'h'; }
 // Horas REAIS por etiqueta (subcategoria da sessão). Memo pela string crua do storage:
 // o plano chama isto uma vez por semana da tabela.
-let _h2TagRaw = null, _h2TagMap = {};
+let _h2TagRaw = null, _h2TagDoc = null, _h2TagMap = {};
 function h2TagHours() {
-  let raw = '';
-  try { raw = localStorage.getItem('timerSessions') || ''; } catch {}
-  if (raw === _h2TagRaw) return _h2TagMap;
+  let raw = '', doc = '';
+  try { raw = localStorage.getItem('timerSessions') || ''; doc = localStorage.getItem('timerH2Plan') || ''; } catch {}
+  if (raw === _h2TagRaw && doc === _h2TagDoc) return _h2TagMap;
   const out = {};
   let S = {};
   try { S = JSON.parse(raw || '{}') || {}; } catch {}
   for (const dk in S) for (const s of (Array.isArray(S[dk]) ? S[dk] : [])) {
     if (s && s.subcategory) { const k = String(s.subcategory).trim(); out[k] = (out[k] || 0) + (Number(s.durationMs) || 0); }
   }
-  _h2TagRaw = raw; _h2TagMap = out;
+  const D = loadH2();
+  for (const k in D) if (k.startsWith('tagal_')) {
+    const de = k.slice(6), para = String(D[k] || '');
+    if (para && out[de] && !h2TagInPlan(D, de)) out[para] = (out[para] || 0) + out[de]; // texto antigo de volta ao plano: as horas são dele
+  }
+  _h2TagRaw = raw; _h2TagDoc = doc; _h2TagMap = out;
   return out;
+}
+function h2TagInPlan(D, tag) {
+  return h2WkItemsArr(D).some(it => h2TopicTag(it.text) === tag)
+    || H2_WEEKPLAN.some(x => h2WkTopics(D['wkw_' + x.n] != null ? D['wkw_' + x.n] : x.w).some(t => h2TopicTag(t) === tag));
+}
+// Mesmo tópico com o texto corrigido? Números/tickers iguais (EGIE3 → CPFE3 é OUTRA entrega; data dd/mm pode mudar) e
+// pelo menos metade do texto preservada (começo + fim em comum).
+function h2MesmoTopico(a, b) {
+  a = h2TopicSplit(a).txt.trim(); b = h2TopicSplit(b).txt.trim();
+  const nums = (s) => (s.toUpperCase().replace(/(^|[^\d])\d{1,2}\/\d{1,2}(?![\d\/])/g, '$1').match(/[A-ZÀ-Ü]*\d[\wÀ-ÿ]*/g) || []).sort().join('|');
+  if (nums(a) !== nums(b)) return false;
+  const x = a.toLowerCase(), y = b.toLowerCase(), m = Math.min(x.length, y.length);
+  let i = 0, j = 0;
+  while (i < m && x[i] === y[i]) i++;
+  while (j < m - i && x[x.length - 1 - j] === y[y.length - 1 - j]) j++;
+  return (i + j) * 2 >= Math.max(x.length, y.length);
+}
+// Chamada no blur do editor (gesto). Só age quando UM tópico saiu e há UM substituto parecido.
+function h2TopicRenamed(n, antes, depois) {
+  const tx = (t) => h2TopicSplit(t).txt.trim();
+  const a = h2WkTopics(antes), b = h2WkTopics(depois);
+  const sa = new Set(a.map(tx)), sb = new Set(b.map(tx));
+  const saiu = a.filter(t => !sb.has(tx(t)));
+  if (saiu.length !== 1) return false;
+  const cand = b.filter(t => !sa.has(tx(t)) && h2MesmoTopico(saiu[0], t));
+  if (cand.length !== 1) return false;
+  const de = saiu[0], para = cand[0], D = loadH2();
+  if (String(D['wkw_' + n] || '') !== String(depois)) return false; // pull trocou o doc no meio da edição
+  const kA = h2TopicKey(n, de), kB = h2TopicKey(n, para);
+  const dA = h2PlanCalKey(n, 't' + kA.slice(kA.lastIndexOf('_') + 1)), dB = h2PlanCalKey(n, 't' + kB.slice(kB.lastIndexOf('_') + 1));
+  if (D[kA]) { D[kB] = D[kA]; delete D[kA]; }
+  if (D[dA]) { D[dB] = D[dA]; delete D[dA]; }
+  if (D['wkanchor_' + n] && tx(D['wkanchor_' + n]) === tx(de)) D['wkanchor_' + n] = para;
+  const tA = h2TopicTag(de), tB = h2TopicTag(para);
+  const temHoras = (h2TagHours()[tA] || 0) > 0 || String(state.subcategory || '').trim() === tA
+    || Object.keys(D).some(k => k.startsWith('tagal_') && D[k] === tA);
+  if (tA !== tB && temHoras && !h2TagInPlan(D, tA)) {
+    for (const k in D) if (k.startsWith('tagal_') && D[k] === tA) D[k] = tB; // A→B→C: tudo aponta para C
+    delete D['tagal_' + tB]; // voltou ao texto antigo
+    D['tagal_' + tA] = tB;
+  }
+  try { if (localStorage.getItem('timerTagPick') === tA) localStorage.setItem('timerTagPick', tB); } catch {}
+  saveH2(D);
+  return true;
 }
 // Tópicos e itens do plano: [{n, tag, est (h), real (h), done, rec}]. rec = item recorrente
 // (a mesma etiqueta vale pra várias semanas → fica fora do fator e do "feito" da semana).
@@ -10270,6 +10332,15 @@ function h2TopicKey(n, text) {
   for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
   return 'wktp_' + n + '_' + h.toString(36);
 }
+function h2AnchorOf(n, D) {
+  D = D || loadH2();
+  const a = String(D['wkanchor_' + n] || '').trim();
+  if (!a) return '';
+  const x = H2_WEEKPLAN.find(w => String(w.n) === String(n));
+  const raw = D['wkw_' + n] != null ? D['wkw_' + n] : (x ? x.w : '');
+  const at = h2TopicSplit(a).txt;
+  return h2WkTopics(raw).find(t => h2TopicSplit(t).txt === at) || '';
+}
 function h2WkTopicsHtml(raw, n) {
   const tp = h2WkTopics(raw);
   const D = loadH2();
@@ -10316,6 +10387,11 @@ function h2MoveTopic(n1, text, n2) {
   const tp2 = h2WkTopics(D['wkw_' + n2] != null ? D['wkw_' + n2] : seedW(n2));
   tp2.push(t);
   D['wkw_' + n2] = tp2.join('\n');
+  const a1 = String(D['wkanchor_' + n1] || '');
+  if (a1 && h2TopicSplit(a1).txt === h2TopicSplit(t).txt) {
+    delete D['wkanchor_' + n1];
+    if (!h2AnchorOf(n2, D)) D['wkanchor_' + n2] = t;
+  }
   const k1 = h2TopicKey(n1, t);
   if (D[k1]) D[h2TopicKey(n2, t)] = true;
   if (!tp1.some(o => h2TopicKey(n1, o) === k1)) delete D[k1];
@@ -10444,7 +10520,8 @@ function h2SecPlano(D) {
   }).join('');
   // O card só mostra itens EM CRIAÇÃO (draft). Confirmou (Enter/✓), o item some daqui
   // e vive só dentro das semanas — × na semana remove de todas; recriar = re-adicionar.
-  const recItems = items.filter(it => it.draft);
+  // ...ou que não caem em semana nenhuma (nº fora do plano, plano encurtado): só aqui dá pra corrigir ou excluir
+  const recItems = items.filter(it => it.draft || ((it.rec === 'one' || it.rec === 'range') && !H2_WEEKPLAN.some(x => h2ItemAppliesTo(it, x.n, firsts))));
   const itemRows = recItems.map(it => `
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
       <input class="h2-ta" data-h2itext="${it.id}" value="${escapeHtml(it.text || '')}" placeholder="ex.: enviar update de sentimento" style="min-height:0;padding:8px 10px;flex:1;font-size:12.5px">
@@ -10652,8 +10729,8 @@ async function h2GenWeekNote(wn, force) {
   try {
     const history = loadHistory();
     const hours = {};
-    for (let d = new Date(x.s + 'T00:00:00'); dateKey(d) <= x.e; d.setDate(d.getDate() + 1)) {
-      const day = history[dateKey(d)] || {};
+    for (let i = 0; i < 7; i++) { // segunda a domingo, como a Revisão (o plano só descreve seg–sex)
+      const day = history[h2AddDays(x.s, i)] || {};
       for (const c2 in day) hours[c2] = (hours[c2] || 0) + day[c2] / 3600000;
     }
     for (const c2 in hours) hours[c2] = Math.round(hours[c2] * 10) / 10;
@@ -10697,9 +10774,13 @@ async function h2GenWeekNote(wn, force) {
     D2['wknote_' + wn] = out.note;
     saveH2(D2);
     tmp.innerHTML = escapeHtml(out.note) + ' <button type="button" class="wk-note-btn" data-wknote="' + wn + '" title="Reescrever a nota">↻</button>';
-    refreshWeekPlanSafe(); // re-render liga o handler do ↻; se guardado, o texto acima já está certo
+    tmp.querySelector('[data-wknote]').addEventListener('click', () => h2GenWeekNote(wn, true));
   } catch (e) {
-    tmp.textContent = 'não deu pra escrever a nota (' + e.message + ') — o botão "✎ nota da semana" tenta de novo.';
+    tmp.textContent = 'não deu pra escrever a nota (' + e.message + ') ';
+    const rb = document.createElement('button');
+    rb.type = 'button'; rb.className = 'wk-note-btn'; rb.dataset.wknote = wn; rb.textContent = 'tentar de novo';
+    rb.addEventListener('click', () => h2GenWeekNote(wn, true));
+    tmp.appendChild(rb);
   } finally {
     _wkNoteBusy = false;
   }
@@ -10725,8 +10806,8 @@ function maybeAutoWeekNote() {
     if (Date.now() - last < 6 * 3600 * 1000) return;
     const hist = loadHistory();
     let ms = 0;
-    for (let d = new Date(wk.s + 'T00:00:00'); dateKey(d) <= wk.e; d.setDate(d.getDate() + 1)) {
-      const day = hist[dateKey(d)] || {};
+    for (let i = 0; i < 7; i++) {
+      const day = hist[h2AddDays(wk.s, i)] || {};
       for (const c2 in day) ms += day[c2];
     }
     if (ms <= 0) return; // semana sem horas (férias?) não merece nota automática
@@ -10746,7 +10827,7 @@ function bindH2Plano(c) {
     if (el.checked && /^wk_\d+$/.test(el.dataset.h2check)) {
       const nW = el.dataset.h2check.slice(3);
       const Dg = loadH2();
-      const anc = Dg['wkanchor_' + nW];
+      const anc = h2AnchorOf(nW, Dg);
       if (anc && !Dg[h2TopicKey(nW, anc)]) {
         const okClose = confirm('A entrega-âncora desta semana ainda está aberta:\n\n«' + anc + '»\n\nFechar a semana mesmo assim?\n(Cancelar = manter aberta — considere arrastar a âncora pra outra semana.)');
         if (!okClose) { el.checked = false; return; }
@@ -10775,14 +10856,27 @@ function bindH2Plano(c) {
   c.querySelectorAll('[data-wknote]').forEach(el => el.addEventListener('click', () => h2GenWeekNote(el.dataset.wknote, true)));
   // Configuração do plano gerado (início/semanas) → regenera as semanas e re-renderiza
   const ps = c.querySelector('#h2PlanStart');
-  if (ps) ps.addEventListener('change', () => {
-    const D2 = loadH2();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(ps.value)) D2.planStart = ps.value; else delete D2.planStart;
-    saveH2(D2); h2ApplyPlanConfig(); rerender();
-  });
+  if (ps) {
+    // Chromium dispara change a CADA segmento digitado ("0002-05-07" no meio do ano): com teclado só comita no blur/Enter.
+    let typed = false;
+    const commit = (viaTeclado) => {
+      const v = ps.value;
+      const ok = /^20\d{2}-\d{2}-\d{2}$/.test(v);
+      if (!ok && (v || viaTeclado)) { if (ps.isConnected) ps.value = loadH2().planStart || ''; return; } // digitação incompleta/ano absurdo: volta ao salvo
+      const novo = ok ? dateKey(mondayOf(new Date(v + 'T00:00:00'))) : '';
+      const D2 = loadH2();
+      if ((D2.planStart || '') === novo) { if (ps.isConnected) ps.value = novo; return; }
+      if (novo) D2.planStart = novo; else delete D2.planStart;
+      saveH2(D2); h2ApplyPlanConfig(); rerender();
+    };
+    ps.addEventListener('keydown', (e) => { if (e.key === 'Enter') { typed = false; commit(true); } else if (e.key !== 'Tab') typed = true; });
+    ps.addEventListener('change', () => { if (!typed) commit(false); });
+    // blur pode vir de um re-render que está removendo o campo: adia para não reentrar no innerHTML
+    ps.addEventListener('blur', () => { if (typed) { typed = false; setTimeout(() => { if (ps.isConnected) commit(true); }, 0); } }); // re-render no meio da digitação descarta a edição parcial
+  }
   const pw = c.querySelector('#h2PlanWeeks');
   if (pw) pw.addEventListener('change', () => {
-    const D2 = loadH2(); D2.planWeeks = pw.value; saveH2(D2); h2ApplyPlanConfig(); rerender();
+    const D2 = loadH2(); D2.planWeeks = String(Math.min(52, Math.max(4, parseInt(pw.value, 10) || 26))); saveH2(D2); h2ApplyPlanConfig(); rerender();
   });
   // Datas: mesmo padrão data-h2key das outras seções (salva a cada tecla, sincroniza)
   c.querySelectorAll('[data-h2key]').forEach(el => el.addEventListener('input', () => {
@@ -10806,7 +10900,14 @@ function bindH2Plano(c) {
         if (Da['wkanchor_' + nA] && h2TopicSplit(Da['wkanchor_' + nA]).txt === h2TopicSplit(txt).txt) delete Da['wkanchor_' + nA];
         else Da['wkanchor_' + nA] = txt;
         saveH2(Da);
-        refreshWeekPlanSafe();
+        // pinta no lugar: re-render da seção zerava a rolagem lateral da tabela no celular
+        const aT = Da['wkanchor_' + nA] ? h2TopicSplit(Da['wkanchor_' + nA]).txt : null;
+        el.querySelectorAll('.wk-topic[data-tpk]').forEach(r => {
+          const s = r.querySelector('span:not(.wk-drag)'), b = r.querySelector('.wk-anchor-btn');
+          const on = aT != null && !!s && h2TopicSplit(s.textContent).txt === aT;
+          r.classList.toggle('anchor', on);
+          if (b) { b.classList.toggle('on', on); b.title = on ? 'Remover âncora da semana' : 'Tornar entrega-âncora da semana'; }
+        });
         if (typeof renderExecStrip === 'function') renderExecStrip();
       }
       return;
@@ -10845,6 +10946,7 @@ function bindH2Plano(c) {
     // trocar já no blur encolhia a linha entre mousedown e mouseup e o clique em
     // alvos abaixo era retargetado pro ancestral (1º clique engolido).
     ta.addEventListener('blur', () => {
+      h2TopicRenamed(n, raw, ta.value);
       const doSwap = () => {
         if (!ta.isConnected) return; // re-render externo já removeu
         const tmp = document.createElement('div');
@@ -10924,6 +11026,13 @@ function bindH2Plano(c) {
     const D = loadH2();
     const it = h2WkItemsArr(D).find(i => i.id === id);
     if (!it || !(it.text || '').trim()) return; // vazio ficaria invisível — não confirma
+    if (it.rec === 'one' || it.rec === 'range') { // nº fora do plano ficaria invisível — não confirma
+      const w = parseInt(it.wk, 10), el = c.querySelector('[data-h2iwk="' + id + '"]');
+      if (!(w >= 1 && w <= H2_WEEKPLAN.length)) {
+        if (el) { el.setCustomValidity('Use uma semana de 1 a ' + H2_WEEKPLAN.length + '.'); el.reportValidity(); }
+        return;
+      }
+    }
     delete it.draft;
     saveH2(D);
     rerender();
@@ -11038,6 +11147,7 @@ function bindH2Plano(c) {
       let ghost = null, curTr = null, dragging = false, px = x0, py = y0, raf = 0;
       let curRow = null, insAfter = false; // linha-alvo do reorder no MESMO bloco
       const isItem = !!(row.dataset && row.dataset.h2itemrow);
+      const ckA = row.querySelector('input[type="checkbox"]'), aberto = !(ckA && ckA.checked), D0 = loadH2();
       const setDrop = (tr) => {
         if (tr === curTr) return;
         if (curTr) curTr.classList.remove('wk-drop');
@@ -11067,7 +11177,7 @@ function bindH2Plano(c) {
           }
         } else {
           clearRowInd();
-          setDrop(dstN && dstN !== srcN ? tr : null);
+          setDrop(dstN && dstN !== srcN && !(aberto && D0['wk_' + dstN]) ? tr : null); // aberto em semana "feita" sumiria do pool e dos atrasados
         }
         if (ghost) { ghost.style.left = (px + 12) + 'px'; ghost.style.top = (py - 14) + 'px'; }
       };
@@ -11187,6 +11297,7 @@ function bindH2Plano(c) {
   // Nº da semana (inicial, p/ "semana única" e "várias semanas") — in place
   c.querySelectorAll('[data-h2iwk]').forEach(el => el.addEventListener('input', () => {
     const D = loadH2(); const it = h2WkItemsArr(D).find(i => i.id === el.dataset.h2iwk);
+    el.setCustomValidity('');
     if (it) { it.wk = el.value.trim(); saveH2(D); refreshItemRows(it); }
   }));
   // Duração em semanas (só "várias semanas") — in place
@@ -11223,20 +11334,23 @@ function h2AlCodes(D) { return h2AllKrDefs(D).filter(k => !k.op).map(k => k.code
 
 // Score é OUTPUT: calculado de onde o Atual está no caminho Baseline -> Meta.
 // Entende frações ("4/10" -> 0,4), percentuais ("60%" -> 60) e números; ignora ~ ≤ ≥.
-function h2ParseVal(s) {
+const H2_MILHAR = /^-?[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/; // 1.200 | 12.345,6 (0.125 segue decimal)
+function h2ParseVal(s, pct) { // pct: o KR fala em %, então fração vira 0-100
   if (s == null) return null;
   s = String(s).replace(/[~≤≥<>≈]/g, '').trim();
   if (!s) return null;
-  const num = t => parseFloat(t.replace(',', '.'));
-  const frac = s.match(/(-?\d+(?:[.,]\d+)?)\s*\/\s*(-?\d+(?:[.,]\d+)?)/);
-  if (frac) { const d = num(frac[2]); if (d) return num(frac[1]) / d; }
-  const m = s.match(/-?\d+(?:[.,]\d+)?/);
+  const num = t => parseFloat((H2_MILHAR.test(t) ? t.replace(/\./g, '') : t).replace(',', '.'));
+  const N = '-?(?:[1-9]\\d{0,2}(?:\\.\\d{3})+(?:,\\d+)?(?![\\d.])|\\d+(?:[.,]\\d+)?)';
+  const frac = s.match(new RegExp('(' + N + ')\\s*\\/\\s*(' + N + ')'));
+  if (frac) { const d = num(frac[2]); if (d) return num(frac[1]) / d * (pct ? 100 : 1); }
+  const m = s.match(new RegExp(N));
   return m ? num(m[0]) : null;
 }
 function h2AutoScore(D, k) {
   if (!k) return null;
   const g = f => D['okr_' + k.code + '_' + f] != null ? D['okr_' + k.code + '_' + f] : (f === 'atual' ? k.atualSeed : k[f]);
-  const vb = h2ParseVal(g('baseline')), vm = h2ParseVal(g('meta')), va = h2ParseVal(g('atual'));
+  const pct = ['baseline', 'meta', 'atual'].some(f => /%/.test(String(g(f) == null ? '' : g(f))));
+  const vb = h2ParseVal(g('baseline'), pct), vm = h2ParseVal(g('meta'), pct), va = h2ParseVal(g('atual'), pct);
   if (vb == null || vm == null || va == null) return null;
   if (vm === vb) return va >= vm ? 1 : 0;
   // funciona também quando menor é melhor (ex.: baseline 12% -> meta 8%)
@@ -11606,7 +11720,7 @@ function h2ParesTotal(D) { return h2Months().reduce((acc, m) => { const v = h2Nu
 function h2SecScorecard(D) {
   const scHead = `<tr><th style="position:sticky;left:0;background:var(--card)">Dimensão</th>${h2Months().map(m => `<th style="text-align:center">${m.label}</th>`).join('')}</tr>`;
   const scRows = H2_SC_DEFS.map((d, i) => {
-    const cells = h2Months().map(m => { const id = 'var_' + i + '_' + m.id; const v = D[id] || ''; const tok = h2VarTok(v); return `<td style="padding:5px 4px;min-width:46px"><button class="h2-cyc" data-h2cyc="${id}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${v || '·'}</button></td>`; }).join('');
+    const cells = h2Months().map(m => { const id = 'var_' + i + '_' + m.id; const v = D[id] || ''; const tok = h2VarTok(v); return `<td style="padding:5px 4px;min-width:46px"><button class="h2-cyc" data-h2cyc="${id}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${['V', 'A', 'R'].includes(v) ? v : '·'}</button></td>`; }).join('');
     return `<tr><td style="position:sticky;left:0;background:var(--card)"><div style="font-weight:600">${escapeHtml(d.dim)}</div><div class="h2-note" style="font-style:italic;max-width:180px">${escapeHtml(d.metric)}</div></td>${cells}</tr>`;
   }).join('');
   const kpc = h2Months().map(m => `<div class="h2-card">

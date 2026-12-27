@@ -70,6 +70,9 @@ if (args[0] === '--shot') {
   const ler = (f, re) => (fs.readFileSync(path.join(ROOT, 'public', f), 'utf8').match(re) || [])[1];
   const sw = ler('service-worker.js', /CACHE_NAME = 'timer-sessoes-v(\d+)'/), app = ler('index.html', /const APP_VERSION = (\d+);/);
   if (!sw || sw !== app) { console.error(`SMOKE: FALHOU — versão do service worker (${sw}) diferente da do index.html (${app})`); process.exit(1); }
+  // ganchos que a casca do Windows usa e que o stub do Firebase tira do fixture
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  if (!/window\.__timerGoogleCredential = async \(idToken\)/.test(html)) { console.error('SMOKE: FALHOU — sumiu window.__timerGoogleCredential (login Google da casca do Windows)'); process.exit(1); }
 }
 
 const fixture = buildFixture();

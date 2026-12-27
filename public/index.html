@@ -3140,6 +3140,60 @@ window.firebaseConfig = {
   /* <<< 2027:plano */
 
   /* >>> 2027:interacao */
+  /* Cinzas legíveis: 5,45:1 no fundo e 4,5:1 no cartão mais claro (era 2,9:1 nas abas e legendas) */
+  :root { --text-subtle: #87878f; --text-muted: #a9a9af; }
+  ::placeholder { color: var(--text-subtle); opacity: 1; }
+  .plan-grid-input::placeholder { opacity: 1; }
+  .h2-chip .h2-chip-n, .h2-chip.active .h2-chip-n, .rot-pill i, .mission-line .ms i, .mission-line .ms-label, .agenda-head .d small { opacity: 1; }
+  .wr-day.future { opacity: 1; }
+  .wr-day.future .wr-day-track { opacity: .4; }
+  .wr-day-target { border-top-color: #5b5b62; } /* tracejado é enfeite: fica no tom de antes */
+  .cal-cell.other-month { opacity: 1; border-color: rgba(255,255,255,0.03); }
+  .cal-cell.other-month .cal-daynum, .cal-cell.other-month .cal-holiday, .cal-cell.other-month .cal-events { opacity: .62; }
+  .cal-cell.other-month .cal-dots { opacity: .35; }
+  .cat-item.active .cat-expand, .cat-item.active .cat-delete { color: var(--text-muted); }
+  /* a âncora é emoji (ignora color): apagada em cinza, acesa em cor */
+  .wk-anchor-btn { opacity: .6; filter: grayscale(1); }
+  .wk-topic:hover .wk-anchor-btn { opacity: .85; }
+  .wk-anchor-btn.on, .wk-topic:hover .wk-anchor-btn.on { opacity: 1; filter: none; }
+
+  /* Janelas: cabem na tela, rolam por dentro e seguram a página de trás */
+  .modal-content, .alert-box {
+    max-height: calc(100vh - 40px);
+    max-height: calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  .modal-content:focus, .alert-box:focus { outline: none; }
+  body:has(.modal-overlay.active), body:has(.alert-overlay.active) { overflow: hidden; }
+  body:not(.authed) #undoToast, body:not(.authed) #recordToast { display: none !important; }
+  .goal-form-label { display: block; }
+  /* × do dia: alvo de 48x38 sem engordar a linha */
+  .day-event-item .todo-remove { position: relative; }
+  .day-event-item .todo-remove::after { content: ''; position: absolute; inset: -10px -14px; }
+
+  /* Clicáveis que viraram botão de verdade: mesma cara de antes */
+  .cat-name, .subcat-name { background: none; border: 0; padding: 0; margin: 0; font-family: inherit; font-style: inherit; line-height: inherit; letter-spacing: inherit; color: inherit; text-align: left; }
+  .todo-check, .dl-check { padding: 0; font-family: inherit; }
+  .todo-check:not(.done), .dl-check { background-color: transparent; }
+  .tab:focus-visible, .bar-col:focus-visible, .cal-cell:focus-visible, .wk-topics:focus-visible, .cat-name:focus-visible,
+  .subcat-name:focus-visible, .todo-check:focus-visible, .dl-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cal-cell:focus-visible, .bar-col:focus-visible { outline-offset: -2px; }
+  .h2-ta:focus, .h2-atual:focus { border-color: var(--accent); }
+
+  /* Toque: sem zoom por toque duplo, sem seleção em rótulo, alvos com tamanho de dedo */
+  button, .tab, .preset-pill, [role="button"], label, summary, a { touch-action: manipulation; }
+  .tab, .preset-pill, .h2-chip, .rot-pill, .range-tab, .d2-block { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  @media (pointer: coarse) {
+    .rot-pill { min-height: 40px; }
+    #wrPrev, #wrNext, #histPrev, #histNext { min-width: 44px; min-height: 44px; }
+    #manualSessionBtn, #addGoalBtn, #setTargetBtn { padding: 10px 0; }
+    .subcat-input { font-size: 16px !important; } /* abaixo de 16 px o iPhone dá zoom ao focar */
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
+    .xp-pop { animation: none !important; }
+  }
   /* <<< 2027:interacao */
 
   /* >>> 2027:sync */
@@ -3164,7 +3218,7 @@ window.firebaseConfig = {
         <label class="ag-label" for="agPass">Senha</label>
         <input class="ag-input" id="agPass" type="password" autocomplete="current-password" placeholder="••••••••">
       </div>
-      <div class="ag-msg" id="agMsg"></div>
+      <div class="ag-msg" id="agMsg" role="alert"></div>
       <button class="ag-primary" id="agSubmit">Entrar</button>
       <div class="ag-toggle"><span id="agToggleText">Não tem conta?</span> <button type="button" id="agToggleBtn">Criar conta</button></div>
       <div class="ag-forgot"><button type="button" id="agForgot">Esqueci a senha</button></div>
@@ -3190,13 +3244,13 @@ window.firebaseConfig = {
     </button>
   </div>
 
-  <div class="tabs">
-    <div class="tab active" data-panel="timer">Timer</div>
-    <div class="tab" data-panel="plano">Plano</div>
-    <div class="tab" data-panel="history">Histórico</div>
-    <div class="tab" data-panel="agenda">Agenda</div>
-    <div class="tab" data-panel="cal">Calendário</div>
-    <div class="tab" data-panel="semestre">Semestre</div>
+  <div class="tabs" role="tablist" aria-label="Seções do app">
+    <div class="tab active" role="tab" tabindex="0" aria-selected="true" data-panel="timer">Timer</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-panel="plano">Plano</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-panel="history">Histórico</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-panel="agenda">Agenda</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-panel="cal">Calendário</div>
+    <div class="tab" role="tab" tabindex="0" aria-selected="false" data-panel="semestre">Semestre</div>
   </div>
 
   <div class="panel active" id="timer-panel">
@@ -3426,9 +3480,9 @@ window.firebaseConfig = {
 
   <div class="panel" id="agenda-panel">
     <div class="agenda-nav">
-      <button class="agenda-nav-btn" id="agendaPrev">‹</button>
+      <button class="agenda-nav-btn" id="agendaPrev" aria-label="Semana anterior">‹</button>
       <div class="agenda-range" id="agendaRange">—</div>
-      <button class="agenda-nav-btn" id="agendaNext">›</button>
+      <button class="agenda-nav-btn" id="agendaNext" aria-label="Próxima semana">›</button>
     </div>
     <div class="agenda-card">
       <div class="agenda-head" id="agendaHead"></div>
@@ -3447,9 +3501,9 @@ window.firebaseConfig = {
       <button data-view="week" id="calViewWeek">Semana</button>
     </div>
     <div class="agenda-nav">
-      <button class="agenda-nav-btn" id="calPrev">‹</button>
+      <button class="agenda-nav-btn" id="calPrev" aria-label="Período anterior">‹</button>
       <div class="agenda-range" id="calRange">—</div>
-      <button class="agenda-nav-btn" id="calNext">›</button>
+      <button class="agenda-nav-btn" id="calNext" aria-label="Próximo período">›</button>
     </div>
     <div class="cal-weekdays" id="calWeekdays">
       <span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span>
@@ -3500,14 +3554,14 @@ window.firebaseConfig = {
   </div>
 </div>
 
-<div class="alert-overlay" id="alertOverlay">
-  <div class="alert-box">
+<div class="alert-overlay" id="alertOverlay" role="alertdialog" aria-modal="true" aria-labelledby="alertTitle">
+  <div class="alert-box" tabindex="-1">
     <div class="alert-check">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
         <path d="M5 12l5 5L20 7"/>
       </svg>
     </div>
-    <div class="alert-title">Sessão concluída</div>
+    <div class="alert-title" id="alertTitle">Sessão concluída</div>
     <div class="alert-meta">
       <div class="alert-row">
         <span class="alert-row-label">Categoria</span>
@@ -3527,9 +3581,9 @@ window.firebaseConfig = {
 </div>
 
 <!-- Painel de conta (o login mora no portão #authGate; o sync é automático: push a cada save, pull ao abrir/voltar + polling 30s) -->
-<div class="modal-overlay" id="syncModal">
-  <div class="modal-content">
-    <div class="modal-title">Conta</div>
+<div class="modal-overlay" id="syncModal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+  <div class="modal-content" tabindex="-1">
+    <div class="modal-title" id="syncModalTitle">Conta</div>
     <div class="sync-status" id="syncStatus"></div>
     <div id="syncConnected" style="display:none">
       <div class="user-info" id="userInfo"></div>
@@ -3540,9 +3594,9 @@ window.firebaseConfig = {
   </div>
 </div>
 
-<div class="modal-overlay" id="categoryModal">
-  <div class="modal-content">
-    <div class="modal-title">Categorias</div>
+<div class="modal-overlay" id="categoryModal" role="dialog" aria-modal="true" aria-labelledby="categoryModalTitle">
+  <div class="modal-content" tabindex="-1">
+    <div class="modal-title" id="categoryModalTitle">Categorias</div>
     <div class="cat-list" id="catList"></div>
     <div class="add-cat-row">
       <input type="text" class="new-cat-input" id="newCatInput" placeholder="Nova categoria..." maxlength="30">
@@ -3552,28 +3606,28 @@ window.firebaseConfig = {
   </div>
 </div>
 
-<div class="modal-overlay" id="goalModal">
-  <div class="modal-content">
-    <div class="modal-title">Meta de horas</div>
-    <div class="goal-form-label">Categoria</div>
+<div class="modal-overlay" id="goalModal" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
+  <div class="modal-content" tabindex="-1">
+    <div class="modal-title" id="goalModalTitle">Meta de horas</div>
+    <label class="goal-form-label" for="goalCategorySelect">Categoria</label>
     <select class="new-cat-input" id="goalCategorySelect" style="width:100%; margin-bottom:14px;"></select>
-    <div class="goal-form-label">Horas no mês</div>
+    <label class="goal-form-label" for="goalHoursInput">Horas no mês</label>
     <input type="number" class="new-cat-input" id="goalHoursInput" placeholder="ex: 80" min="1" max="744" inputmode="numeric" style="width:100%; margin-bottom:16px;">
     <button class="btn-primary" id="saveGoalBtn">Salvar meta</button>
     <button class="modal-close" id="goalModalClose" style="margin-top:8px;">Cancelar</button>
   </div>
 </div>
 
-<div class="modal-overlay" id="targetModal">
-  <div class="modal-content">
-    <div class="modal-title">Prova / meta de horas</div>
-    <div class="goal-form-label">Categoria</div>
+<div class="modal-overlay" id="targetModal" role="dialog" aria-modal="true" aria-labelledby="targetModalTitle">
+  <div class="modal-content" tabindex="-1">
+    <div class="modal-title" id="targetModalTitle">Prova / meta de horas</div>
+    <label class="goal-form-label" for="targetCategorySelect">Categoria</label>
     <select class="new-cat-input" id="targetCategorySelect" style="width:100%; margin-bottom:14px;"></select>
-    <div class="goal-form-label">Data da prova</div>
+    <label class="goal-form-label" for="targetDateInput">Data da prova</label>
     <input type="date" class="new-cat-input" id="targetDateInput" style="width:100%; margin-bottom:14px;">
-    <div class="goal-form-label">Meta total de horas até a prova</div>
+    <label class="goal-form-label" for="targetHoursInput">Meta total de horas até a prova</label>
     <input type="number" class="new-cat-input" id="targetHoursInput" placeholder="ex: 300" min="1" max="5000" inputmode="numeric" style="width:100%; margin-bottom:14px;">
-    <div class="goal-form-label">Contar horas desde (opcional)</div>
+    <label class="goal-form-label" for="targetStartInput">Contar horas desde (opcional)</label>
     <input type="date" class="new-cat-input" id="targetStartInput" style="width:100%; margin-bottom:16px;">
     <button class="btn-primary" id="saveTargetBtn">Salvar</button>
     <button class="sync-danger-btn" id="removeTargetBtn" style="display:none; margin-top:8px;">Remover alvo</button>
@@ -3581,24 +3635,24 @@ window.firebaseConfig = {
   </div>
 </div>
 
-<div class="modal-overlay" id="manualModal">
-  <div class="modal-content">
-    <div class="modal-title">Adicionar sessão manual</div>
-    <div class="goal-form-label">Categoria</div>
+<div class="modal-overlay" id="manualModal" role="dialog" aria-modal="true" aria-labelledby="manualModalTitle">
+  <div class="modal-content" tabindex="-1">
+    <div class="modal-title" id="manualModalTitle">Adicionar sessão manual</div>
+    <label class="goal-form-label" for="manualCategorySelect">Categoria</label>
     <select class="new-cat-input" id="manualCategorySelect" style="width:100%; margin-bottom:14px;"></select>
     <div id="manualSubWrap" style="display:none;">
-      <div class="goal-form-label">Subcategoria</div>
+      <label class="goal-form-label" for="manualSubSelect">Subcategoria</label>
       <select class="new-cat-input" id="manualSubSelect" style="width:100%; margin-bottom:14px;"></select>
     </div>
-    <div class="goal-form-label">Duração (minutos)</div>
+    <label class="goal-form-label" for="manualMinutesInput">Duração (minutos)</label>
     <input type="number" class="new-cat-input" id="manualMinutesInput" placeholder="ex: 50" min="1" max="600" inputmode="numeric" style="width:100%; margin-bottom:14px;">
     <div style="display:flex; gap:10px; margin-bottom:16px;">
       <div style="flex:1;">
-        <div class="goal-form-label">Data</div>
+        <label class="goal-form-label" for="manualDateInput">Data</label>
         <input type="date" class="new-cat-input" id="manualDateInput" style="width:100%;">
       </div>
       <div style="flex:1;">
-        <div class="goal-form-label">Horário</div>
+        <label class="goal-form-label" for="manualTimeInput">Horário</label>
         <input type="time" class="new-cat-input" id="manualTimeInput" style="width:100%;">
       </div>
     </div>
@@ -3607,8 +3661,8 @@ window.firebaseConfig = {
   </div>
 </div>
 
-<div class="modal-overlay" id="dayModal">
-  <div class="modal-content">
+<div class="modal-overlay" id="dayModal" role="dialog" aria-modal="true" aria-labelledby="dayModalTitle">
+  <div class="modal-content" tabindex="-1">
     <div class="modal-title" id="dayModalTitle">—</div>
     <div class="day-summary" id="daySummary"></div>
     <div id="dayEventsList"></div>
@@ -3660,8 +3714,9 @@ window.firebaseConfig = {
 <script>
 if ('serviceWorker' in navigator) {
   // Recarrega automaticamente quando uma versão nova do app fica ativa
-  let _swRefreshing = false;
+  let _swRefreshing = false, _swTinha = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!_swTinha) { _swTinha = true; return; } // 1ª instalação: a página já é a versão certa
     if (_swRefreshing) return;
     _swRefreshing = true;
     location.reload();
@@ -3678,6 +3733,7 @@ if ('serviceWorker' in navigator) {
 }
 
 const $ = (s) => document.querySelector(s);
+const rolagem = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 const display = $('#display');
 const startBtn = $('#startBtn');
 const pauseBtn = $('#pauseBtn');
@@ -3853,6 +3909,7 @@ document.querySelectorAll('.tab').forEach(tab => {
     document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
     tab.classList.add('active');
     $('#' + tab.dataset.panel + '-panel').classList.add('active');
+    document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t === tab)));
     window.scrollTo(0, 0); // ▶ num bloco com a página rolada deixava o Pausar fora da tela
     const tabsEl = document.querySelector('.tabs');
     tabsEl.classList.remove('tab-plano', 'tab-history', 'tab-agenda', 'tab-cal', 'tab-semestre');
@@ -3939,7 +3996,7 @@ function renderCatList() {
     const isExpanded = expandedCat === cat;
     let html = `
       <div class="cat-item ${cat === state.category ? 'active' : ''}" data-cat="${safe}">
-        <span class="cat-name" data-select="${safe}">${safe}${subs.length ? ` <span class="cat-subcount">${subs.length}</span>` : ''}</span>
+        <button type="button" class="cat-name" data-select="${safe}"${cat === state.category ? ' aria-current="true"' : ''}>${safe}${subs.length ? ` <span class="cat-subcount">${subs.length}</span>` : ''}</button>
         <span class="cat-actions">
           <button class="cat-expand" data-expand="${safe}" aria-label="Subcategorias">${isExpanded ? '▾' : '›'}</button>
           ${cats.length > 1 ? `<button class="cat-delete" data-del="${safe}" aria-label="Excluir ${safe}">×</button>` : ''}
@@ -3948,12 +4005,12 @@ function renderCatList() {
     if (isExpanded) {
       html += `<div class="subcat-panel">
         <div class="subcat-item geral" data-cat="${safe}" data-sub="">
-          <span class="subcat-name">Geral (sem subcategoria)</span>
+          <button type="button" class="subcat-name">Geral (sem subcategoria)</button>
         </div>
         ${subs.map(sub => {
           const ss = escapeHtml(sub);
           return `<div class="subcat-item" data-cat="${safe}" data-sub="${ss}">
-            <span class="subcat-name">${ss}</span>
+            <button type="button" class="subcat-name">${ss}</button>
             <button class="subcat-del" data-delsub="${ss}" data-subcat="${safe}" aria-label="Excluir">×</button>
           </div>`;
         }).join('')}
@@ -4319,6 +4376,7 @@ startBtn.addEventListener('click', () => {
   // Troca pra view de sessão em andamento
   $('#focusIdle').style.display = 'none';
   $('#focusRunning').style.display = 'block';
+  if (display.getBoundingClientRect().top < 0) window.scrollTo(0, 0); // Iniciar com a página rolada: o relógio ficava fora da tela
   $('#runningCat').textContent = state.subcategory ? `${state.category} · ${state.subcategory}` : state.category;
   pauseBtn.textContent = 'Pausar';
   pauseBtn.classList.remove('btn-resume');
@@ -4974,12 +5032,22 @@ function xpTopTick() {
   const now = Date.now();
   if (window._xpTopAt && now - window._xpTopAt < 10000) return;
   window._xpTopAt = now;
-  try { renderXpTop(computeXp()); } catch {}
+  try { const xp = computeXp(); renderXpTop(xp); pintaXpCard(xp); } catch {}
+}
+// Números do cartão Hoje: os mesmos do topo (o tique de 10 s só escrevia no topo e os dois se contradiziam)
+function pintaXpCard(xp) {
+  if (!document.getElementById('xpFill')) return;
+  const pct = Math.max(0, Math.min(100, Math.round((xp.total - xp.base) / (xp.next - xp.base) * 100)));
+  $('#xpHoje').textContent = '+' + (xp.hoje ? xp.hoje.xp : 0);
+  $('#xpFill').style.width = pct + '%';
+  $('#xpFootL').textContent = `${xp.total - xp.base} / ${xp.next - xp.base} XP`;
+  // combo: sessão rodando, ou cadeia ainda "quente" depois de uma sessão
+  $('#xpFootR').innerHTML = xpComboTxt(xp) || `faltam ${xp.next - xp.total} pro nível ${xp.level + 1}`;
 }
 (() => {
   const el = document.getElementById('xpTop');
   if (!el) return;
-  const ir = () => { const c = document.getElementById('xpLine'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  const ir = () => { const c = document.getElementById('xpLine'); if (c) c.scrollIntoView({ behavior: rolagem(), block: 'center' }); };
   el.addEventListener('click', ir);
   el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ir(); } });
 })();
@@ -5004,15 +5072,9 @@ function renderXpLine() {
         <div class="xp-bar"><i id="xpFill"></i></div>
         <div class="xp-foot"><span id="xpFootL"></span><span id="xpFootR"></span></div>`;
     }
-    const pct = Math.max(0, Math.min(100, Math.round((xp.total - xp.base) / (xp.next - xp.base) * 100)));
-    const hojeXp = xp.hoje ? xp.hoje.xp : 0;
     $('#xpLvl').innerHTML = `<b class="xp-n">${xp.level}</b><span class="xp-t"><i>nível</i>${xp.titulo}</span>`;
     $('#xpRight').innerHTML = xp.streak > 0 ? `<b>${xp.streak}</b> ${xp.streak === 1 ? 'dia' : 'dias'} de sequência` : '';
-    $('#xpHoje').textContent = '+' + hojeXp;
-    $('#xpFill').style.width = pct + '%';
-    $('#xpFootL').textContent = `${xp.total - xp.base} / ${xp.next - xp.base} XP`;
-    // combo: sessão rodando, ou cadeia ainda "quente" depois de uma sessão
-    $('#xpFootR').innerHTML = xpComboTxt(xp) || `faltam ${xp.next - xp.total} pro nível ${xp.level + 1}`;
+    pintaXpCard(xp);
     el.style.display = '';
     renderXpTop(xp);
     // feedback: sessão que acabou rende "+N XP" (compara com o último total visto parado)
@@ -5032,8 +5094,8 @@ function renderXpLine() {
     if (!(document.activeElement && rl.contains(document.activeElement))) {
       const hoje = dateKey(new Date());
       const D = loadH2();
-      rl.innerHTML = XP_ROTINA.map((it) => `<button type="button" class="rot-pill${rotinaDone(D, hoje, it.id) ? ' on' : ''}" data-rot="${it.id}">${it.label} <i>+${it.xp}</i></button>`).join('')
-        + `<button type="button" class="rot-pill leve${isDiaLeve(D, hoje) ? ' on' : ''}" data-rot="leve" title="meta do dia pela metade; não quebra a sequência">dia leve</button>`;
+      rl.innerHTML = XP_ROTINA.map((it) => `<button type="button" aria-pressed="${!!rotinaDone(D, hoje, it.id)}" class="rot-pill${rotinaDone(D, hoje, it.id) ? ' on' : ''}" data-rot="${it.id}">${it.label} <i>+${it.xp}</i></button>`).join('')
+        + `<button type="button" aria-pressed="${!!isDiaLeve(D, hoje)}" class="rot-pill leve${isDiaLeve(D, hoje) ? ' on' : ''}" data-rot="leve" title="meta do dia pela metade; não quebra a sequência">dia leve</button>`;
       rl.style.display = '';
     }
     renderRewardLine(xp);
@@ -5633,7 +5695,7 @@ function renderHistory() {
       d.key === todayK ? 'today' : '',
       d.key === selectedDate ? 'selected' : ''
     ].filter(Boolean).join(' ');
-    return `<div class="${cls}" data-date="${d.key}"><div class="bar-fill" style="height: ${ratio * 100}%">${stacks}</div></div>`;
+    return `<div class="${cls}" data-date="${d.key}" role="button" tabindex="0" aria-pressed="${d.key === selectedDate}" aria-label="${PLAN_DAY_FULL[(d.date.getDay() + 6) % 7]} ${d.date.getDate()}/${d.date.getMonth() + 1}: ${d.total > 0 ? formatDuration(d.total) : 'sem foco'}"><div class="bar-fill" style="height: ${ratio * 100}%">${stacks}</div></div>`;
   }).join('');
 
   // Labels
@@ -5684,8 +5746,10 @@ $('#histNext').addEventListener('click', () => { if (histMonthOffset < 0) { hist
 document.addEventListener('click', (e) => {
   const bar = e.target.closest('#chart .bar-col');
   if (!bar) return;
-  selectedDate = selectedDate === bar.dataset.date ? null : bar.dataset.date;
+  const dk = bar.dataset.date, tinhaFoco = document.activeElement === bar;
+  selectedDate = selectedDate === dk ? null : dk;
   renderHistory();
+  if (tinhaFoco) { const nb = document.querySelector(`#chart .bar-col[data-date="${dk}"]`); if (nb) nb.focus({ preventScroll: true }); }
 });
 
 // ====== Sync com Firebase ======
@@ -7320,7 +7384,7 @@ function renderCalMonth() {
     const holHtml = hol ? `<div class="cal-holiday" title="${escapeHtml(hol.name)}">${escapeHtml(hol.name)}</div>` : '';
 
     cells.push(`
-      <div class="cal-cell ${otherMonth ? 'other-month' : ''} ${key === todayKey ? 'today' : ''} ${hol ? 'holiday' : ''}" data-key="${key}">
+      <div class="cal-cell ${otherMonth ? 'other-month' : ''} ${key === todayKey ? 'today' : ''} ${hol ? 'holiday' : ''}" data-key="${key}"${otherMonth ? '' : ` role="button" tabindex="0" aria-label="${PLAN_DAY_FULL[(d.getDay() + 6) % 7]} ${d.getDate()}/${d.getMonth() + 1}${hol ? ', ' + escapeHtml(hol.name) : ''}, abrir o dia"`}>
         <div class="cal-daynum">${d.getDate()}</div>
         ${holHtml}
         <div class="cal-events">${evHtml}${moreHtml}${planHtml}${planMoreHtml}</div>
@@ -7442,7 +7506,8 @@ function openDayModal(key) {
   renderEventCatChips();
   renderDayEvents();
   $('#dayModal').classList.add('active');
-  setTimeout(() => $('#newEventInput').focus(), 50);
+  $('#dayModal .modal-content').scrollTop = 0;
+  if (matchMedia('(pointer: fine)').matches) setTimeout(() => $('#newEventInput').focus({ preventScroll: true }), 50); // no toque o teclado cobriria a lista
 }
 
 function renderDayEvents() {
@@ -7458,12 +7523,12 @@ function renderDayEvents() {
       const note = e.recur ? `<span class="ev-recur-note">↻ ${EV_RECUR_LABEL[e.recur] || 'repete'}</span>` : '';
       const control = e.recur
         ? `<div class="ev-recur-marker" title="Evento recorrente">↻</div>`
-        : `<div class="todo-check ${e.done ? 'done' : ''}" data-toggle="${e.id}"></div>`;
+        : `<button type="button" role="checkbox" aria-checked="${!!e.done}" aria-label="Concluir: ${escapeHtml(e.text)}" class="todo-check ${e.done ? 'done' : ''}" data-toggle="${e.id}"></button>`;
       return `
       <div class="day-event-item ${e.done ? 'done' : ''}" style="border-left-color:${col}">
         ${control}
         <span class="ev-text">${t}${escapeHtml(e.text)}${note}</span>
-        <button class="todo-remove" data-del="${e.id}" aria-label="Remover">×</button>
+        <button class="todo-remove" data-del="${e.id}" aria-label="Remover ${escapeHtml(e.text)}">×</button>
       </div>`;
     }).join('');
   }
@@ -7472,7 +7537,7 @@ function renderDayEvents() {
   if (plan.length) {
     el.innerHTML += '<div class="day-plan-note">Plano semanal</div>' + plan.map(p => `
       <div class="day-event-item ${p.done ? 'done' : ''}" style="border-left-color:rgba(242,242,240,0.45)">
-        <div class="todo-check ${p.done ? 'done' : ''}" data-plantoggle="${p.slug}" data-plann="${p.n}"></div>
+        <button type="button" role="checkbox" aria-checked="${!!p.done}" aria-label="Concluir: ${escapeHtml(p.text)}" class="todo-check ${p.done ? 'done' : ''}" data-plantoggle="${p.slug}" data-plann="${p.n}"></button>
         <span class="ev-text">${escapeHtml(p.text)}<span class="ev-recur-note">plano · sem. ${p.n}</span></span>
       </div>`).join('');
   }
@@ -7565,6 +7630,13 @@ function removerAgendaSemana() {
   saveEvents(events);
   return snap;
 }
+// Desfazer da agenda-modelo: mexe só nos blocos dela (agsem-*); o que chegou no meio fica
+function desfazAgendaSemana(snap) {
+  const cur = loadEvents(), old = JSON.parse(snap), ag = (e) => /^agsem-/.test(String(e.id));
+  for (const k in cur) { cur[k] = cur[k].filter(e => !ag(e)); if (!cur[k].length) delete cur[k]; }
+  for (const k in old) { const l = old[k].filter(ag); if (l.length) cur[k] = (cur[k] || []).concat(l); }
+  saveEvents(cur); renderCalendar();
+}
 function updateAgendaBox() {
   const load = $('#calAgendaLoad'), del = $('#calAgendaDel');
   if (!load || !del) return;
@@ -7579,12 +7651,12 @@ function updateAgendaBox() {
     if (agendaSemanaCarregada() && !confirm('Substituir os blocos da agenda-modelo já carregados?')) return;
     const { n, snap } = aplicarAgendaSemana();
     renderCalendar();
-    showUndoToast(`agenda carregada · ${n} blocos semanais`, () => { saveEvents(JSON.parse(snap)); renderCalendar(); });
+    showUndoToast(`agenda carregada · ${n} blocos semanais`, () => desfazAgendaSemana(snap));
   });
   del.addEventListener('click', () => {
     const snap = removerAgendaSemana();
     renderCalendar();
-    showUndoToast('agenda-modelo removida', () => { saveEvents(JSON.parse(snap)); renderCalendar(); });
+    showUndoToast('agenda-modelo removida', () => desfazAgendaSemana(snap));
   });
 })();
 
@@ -7679,6 +7751,7 @@ $('#dayEventsList').addEventListener('click', (e) => {
     renderDayEvents();
     renderCalendar();
     if (typeof refreshWeekPlanSafe === 'function') refreshWeekPlanSafe();
+    { const nb = $('#dayEventsList').querySelector(`[data-plantoggle="${CSS.escape(pt.dataset.plantoggle)}"]`); if (nb) nb.focus({ preventScroll: true }); }
     return;
   }
   const toggle = e.target.closest('.todo-check');
@@ -7686,9 +7759,19 @@ $('#dayEventsList').addEventListener('click', (e) => {
   if (toggle) {
     toggleEventDone(toggle.dataset.toggle);
     renderDayEvents(); renderCalendar();
+    const nb = $('#dayEventsList').querySelector(`[data-toggle="${CSS.escape(toggle.dataset.toggle)}"]`); if (nb) nb.focus({ preventScroll: true });
   } else if (del) {
-    deleteEventById(del.dataset.del);
+    const id = del.dataset.del, evs = loadEvents();
+    const k = Object.keys(evs).find(x => evs[x].some(e2 => e2.id === id));
+    const ev = k && evs[k].find(e2 => e2.id === id);
+    deleteEventById(id);
     renderDayEvents(); renderCalendar();
+    if (ev) showUndoToast('excluído' + (ev.recur ? ' (a série toda)' : '') + ': ' + (ev.text || '').slice(0, 40), () => {
+      const cur = loadEvents();
+      if (!Object.values(cur).some(l => l.some(e2 => e2.id === id))) { (cur[k] = cur[k] || []).push(ev); saveEvents(cur); }
+      if ($('#dayModal').classList.contains('active')) renderDayEvents();
+      renderCalendar();
+    });
   }
 });
 
@@ -8011,7 +8094,7 @@ function renderDeadlineRadar() {
       : { c: 'dl-ok', t: 'em ' + diff + 'd' };
     const attrs = d.key ? `data-dlkey="${d.key}"` : `data-dlevdk="${d.evdk}" data-dlevid="${escapeHtml(d.evid || '')}"`;
     return `<div class="dl-row${d.done ? ' done' : ''}">
-      <div class="dl-check" role="button" ${attrs}>${d.done ? '✓' : ''}</div>
+      <button type="button" class="dl-check" role="checkbox" aria-checked="${!!d.done}" aria-label="Concluir: ${escapeHtml(d.text)}" ${attrs}>${d.done ? '✓' : ''}</button>
       <span class="dl-text">${escapeHtml(d.text)}<span class="dl-src">${escapeHtml(d.src)}</span></span>
       <span class="dl-when ${when.c}">${when.t}</span>
     </div>`;
@@ -8206,8 +8289,8 @@ function renderEarnTracker() {
     </div>
     ${rows || '<div class="dp-empty">Adicione os releases (name + data) — o relógio de 48h corre das 18h do dia do release e fecha com modelo + nota.</div>'}
     <div class="todo-add-row">
-      <input type="text" id="earnTk" class="new-cat-input" placeholder="Name (ex.: EQTL3)" maxlength="12" style="flex:0 0 110px">
-      <input type="date" id="earnDt" class="new-cat-input" style="flex:1">
+      <input type="text" id="earnTk" class="new-cat-input" placeholder="Name (ex.: EQTL3)" maxlength="12" autocapitalize="characters" autocorrect="off" spellcheck="false" style="flex:0 0 110px">
+      <input type="date" id="earnDt" class="new-cat-input" aria-label="Data do balanço" style="flex:1 1 132px">
       <button class="sono-add-btn" id="earnAdd">+ Release</button>
     </div>
     ${pend.length ? `<button class="sono-add-btn" id="earnLoad" style="margin-top:8px">Carregar ${pend.length} data${pend.length > 1 ? 's' : ''} do ${season} (cobertura)</button>` : ''}`;
@@ -8867,7 +8950,7 @@ function d2OpenWeekPlan(n) {
   const linha = (root) => (root && n) ? root.querySelector(`tr[data-h2wk="${n}"]`) : null;
   // Rola só a PÁGINA, só na vertical, pelo topo do alvo: scrollIntoView na <tr> rolava também a
   // moldura horizontal da tabela (14 px) e, com block 'center', escondia o topo de uma linha alta.
-  const rola = (el) => { if (!el) return; const y = Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY) - 12 - tabsStickyH()); try { window.scrollTo({ top: y, behavior: 'smooth' }); } catch { window.scrollTo(0, y); } };
+  const rola = (el) => { if (!el) return; const y = Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY) - 12 - tabsStickyH()); try { window.scrollTo({ top: y, behavior: rolagem() }); } catch { window.scrollTo(0, y); } };
   const tb = document.querySelector('.tab[data-panel="semestre"]');
   if (h2IsOwner() && tb && tb.style.display !== 'none') {
     h2Active = 'plano';
@@ -10362,14 +10445,14 @@ function h2WkTopicsHtml(raw, n) {
         const done = !!D[k];
         const isA = anchor && h2TopicSplit(anchor).txt === h2TopicSplit(t).txt;
         return `<div class="wk-topic${done ? ' done' : ''}${isA ? ' anchor' : ''}" data-tpk="${k}">
-          <span class="wk-drag" title="Arrastar pra outra semana">⠿</span>
-          <input type="checkbox" class="h2-check wk-topic-check"${done ? ' checked' : ''} title="Concluir tópico">
+          <span class="wk-drag" aria-hidden="true" title="Arrastar pra outra semana">⠿</span>
+          <input type="checkbox" class="h2-check wk-topic-check"${done ? ' checked' : ''} title="Concluir tópico" aria-label="Concluir: ${escapeHtml(h2TopicSplit(t).txt)}">
           ${tpSpan(t)}
-          <button type="button" class="wk-anchor-btn${isA ? ' on' : ''}" title="${isA ? 'Remover âncora da semana' : 'Tornar entrega-âncora da semana'}">⚓</button>
+          <button type="button" aria-pressed="${!!isA}" aria-label="Âncora: ${escapeHtml(h2TopicSplit(t).txt)}" class="wk-anchor-btn${isA ? ' on' : ''}" title="${isA ? 'Remover âncora da semana' : 'Tornar entrega-âncora da semana'}">⚓</button>
         </div>`;
       }).join('')
     : '<div class="wk-topic wk-topic-empty"><span>clique para escrever…</span></div>';
-  return `<div class="wk-topics" data-h2wked="${n}" title="Clique no texto para editar (um tópico por linha)">${inner}</div>`;
+  return `<div class="wk-topics" data-h2wked="${n}" tabindex="0" role="group" aria-label="Tópicos da semana ${n}. Enter para editar" title="Clique no texto para editar (um tópico por linha)">${inner}</div>`;
 }
 // ===== Mover tópico/item entre semanas (drag-and-drop) =====
 // Tópico: sai da lista da semana n1 e entra no fim da n2 (reconstrói via h2WkTopics —
@@ -10510,12 +10593,12 @@ function h2SecPlano(D) {
     }).join('');
     return `<tr data-h2wk="${x.n}" style="${rowStyle}">
       <td class="mono" style="text-align:center;color:var(--text);font-weight:600">${x.n}</td>
-      <td style="white-space:nowrap"><input class="h2-ta" data-h2key="wkd_${x.n}" value="${escapeHtml(d)}" style="min-height:0;padding:7px 9px;width:112px;font:600 11.5px var(--h2-mono)">${isNow ? '<div style="margin-top:5px"><span class="h2-badge" style="' + h2Badge(H2_TOK.purple) + '">agora</span></div>' : ''}</td>
+      <td style="white-space:nowrap"><input class="h2-ta" data-h2key="wkd_${x.n}" aria-label="Datas da semana ${x.n}" value="${escapeHtml(d)}" style="min-height:0;padding:7px 9px;width:112px;font:600 11.5px var(--h2-mono)">${isNow ? '<div style="margin-top:5px"><span class="h2-badge" style="' + h2Badge(H2_TOK.purple) + '">agora</span></div>' : ''}</td>
       <td style="min-width:280px">${h2WkTopicsHtml(w, x.n)}${itemsHtml}<div data-wkload="${x.n}">${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}</div><label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
         ? `<div class="wk-ai-note">${escapeHtml(D['wknote_' + x.n])} <button type="button" class="wk-note-btn" data-wknote="${x.n}" title="Reescrever a nota">↻</button></div>`
         : (isDone ? `<div style="margin-top:6px"><button type="button" class="wk-note-btn" data-wknote="${x.n}">✎ nota da semana</button></div>` : '')}</td>
       <td style="white-space:nowrap"><button data-h2wkt="${x.n}" title="Clique para trocar o tipo" style="${h2Badge(tok)};cursor:pointer;font-family:inherit">${escapeHtml(t)}</button></td>
-      <td style="text-align:center"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}></td>
+      <td style="text-align:center"><input type="checkbox" class="h2-check" aria-label="Semana ${x.n} feita" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}></td>
     </tr>`;
   }).join('');
   // O card só mostra itens EM CRIAÇÃO (draft). Confirmou (Enter/✓), o item some daqui
@@ -10884,7 +10967,7 @@ function bindH2Plano(c) {
   }));
   // Tópicos da semana: clique troca a lista por um textarea NO LUGAR (sem re-render da
   // seção — não rouba clique nem foco); blur salva e volta pra lista
-  const attachTopicsEditor = (el) => el.addEventListener('click', (ev) => {
+  const attachTopicsEditor = (el) => { el.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target === el) { e.preventDefault(); el.click(); } }); el.addEventListener('click', (ev) => {
     // Clique no CHECKBOX de um tópico: alterna feito (in place, sem re-render que rouba
     // clique) e NÃO abre o editor. Clique no texto continua abrindo o editor.
     if (ev.target.closest && ev.target.closest('.wk-drag')) return; // alça é do drag, não do editor
@@ -10906,7 +10989,7 @@ function bindH2Plano(c) {
           const s = r.querySelector('span:not(.wk-drag)'), b = r.querySelector('.wk-anchor-btn');
           const on = aT != null && !!s && h2TopicSplit(s.textContent).txt === aT;
           r.classList.toggle('anchor', on);
-          if (b) { b.classList.toggle('on', on); b.title = on ? 'Remover âncora da semana' : 'Tornar entrega-âncora da semana'; }
+          if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.title = on ? 'Remover âncora da semana' : 'Tornar entrega-âncora da semana'; }
         });
         if (typeof renderExecStrip === 'function') renderExecStrip();
       }
@@ -10945,6 +11028,8 @@ function bindH2Plano(c) {
     // Swap-back ADIADO até o clique que causou o blur COMPLETAR (mouseup+click):
     // trocar já no blur encolhia a linha entre mousedown e mouseup e o clique em
     // alvos abaixo era retargetado pro ancestral (1º clique engolido).
+    let volta = false;
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); volta = true; ta.blur(); } });
     ta.addEventListener('blur', () => {
       h2TopicRenamed(n, raw, ta.value);
       const doSwap = () => {
@@ -10954,12 +11039,13 @@ function bindH2Plano(c) {
         const node = tmp.firstElementChild;
         ta.replaceWith(node);
         attachTopicsEditor(node);
+        if (volta) node.focus({ preventScroll: true });
         h2RefreshLoad(c);
       };
       const t = setTimeout(doSwap, 250); // fallback: blur sem clique (Tab, troca de janela)
       document.addEventListener('click', () => { clearTimeout(t); doSwap(); }, { once: true });
     });
-  });
+  }); };
   c.querySelectorAll('[data-h2wked]').forEach(attachTopicsEditor);
   // Tipo: clique cicla Empresa nova → Balanços → Análise → Deep work → Cadência
   c.querySelectorAll('[data-h2wkt]').forEach(el => el.addEventListener('click', () => {
@@ -11538,7 +11624,7 @@ function h2SecTiers(D) {
       const id = 'te_' + c.t + '_' + m.id;
       const v = D[id] != null ? D[id] : String(c.tier);
       const tok = h2TierTok(+v);
-      return `<td style="padding:5px 4px;min-width:52px"><select class="h2-sel" data-h2sel="${id}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${[1, 2, 3].map(n => `<option value="${n}"${+v === n ? ' selected' : ''}>${n}</option>`).join('')}</select></td>`;
+      return `<td style="padding:5px 4px;min-width:52px"><select class="h2-sel" data-h2sel="${id}" aria-label="${c.t}, tier em ${m.label}" style="border:1px solid ${tok.br};background:${tok.b};color:${tok.c}">${[1, 2, 3].map(n => `<option value="${n}"${+v === n ? ' selected' : ''}>${n}</option>`).join('')}</select></td>`;
     }).join('');
     return `<tr><td class="h2-ticker" style="white-space:nowrap;position:sticky;left:0;background:var(--card)">${c.t}<div class="h2-note" style="font-weight:400">${escapeHtml(c.sub)}</div></td>${cells}</tr>`;
   }).join('');
@@ -11621,14 +11707,14 @@ function h2CovSorted(D) {
 function h2SecCobertura(D) {
   const mes = h2CurMonth().label;
   const [q1, q2] = h2Sem().quarters, qCur = h2CurQuarter();
-  const chk = (q, c) => `<input type="checkbox" class="h2-check" data-h2check="${h2CovKey(q, c.t)}"${D[h2CovKey(q, c.t)] ? ' checked' : ''}>`;
+  const chk = (q, c) => `<input type="checkbox" class="h2-check" aria-label="${c.t} ${q}" data-h2check="${h2CovKey(q, c.t)}"${D[h2CovKey(q, c.t)] ? ' checked' : ''}>`;
   // datas de divulgação das duas temporadas do semestre (só as que já estão cadastradas)
   const earnTxt = c => [q1, q2].map(q => h2EarnDate(c.t, q) ? `${q}: ${h2EarnDate(c.t, q)}` : '').filter(Boolean).join(' · ');
   const t1 = H2_COV_DEFS.filter(c => h2EffTier(D, c) === 1), t2 = H2_COV_DEFS.filter(c => h2EffTier(D, c) === 2), t3 = H2_COV_DEFS.filter(c => h2EffTier(D, c) === 3);
   const stSel = c => {
     const st = D['covst_' + c.t] || c.st;
     const sv = h2StatusTok(st);
-    return `<select class="h2-sel h2-st-sel" data-h2stsel="${c.t}" style="border:1px solid ${sv.br};background:${sv.b};color:${sv.c}">${Object.keys(H2_ST_LABEL).map(k => `<option value="${k}"${k === st ? ' selected' : ''}>${H2_ST_LABEL[k]}</option>`).join('')}</select>`;
+    return `<select class="h2-sel h2-st-sel" data-h2stsel="${c.t}" aria-label="Status de ${c.t}" style="border:1px solid ${sv.br};background:${sv.b};color:${sv.c}">${Object.keys(H2_ST_LABEL).map(k => `<option value="${k}"${k === st ? ' selected' : ''}>${H2_ST_LABEL[k]}</option>`).join('')}</select>`;
   };
   const notaVal = c => D['covnota_' + c.t] != null ? D['covnota_' + c.t] : c.nota;
   const checks = c => `
@@ -11862,6 +11948,54 @@ function checkDayRollover() {
 }
 setInterval(checkDayRollover, 60000); // pega a meia-noite e também o acordar do PC
 
+// ===== Teclado: janelas por cima do app e clicáveis que não são <button> =====
+// Cada modal abre e fecha do seu jeito (classe `active`) e a casca desktop clica #dismissAlert por
+// script: observar a classe cobre todos os caminhos sem ninguém precisar lembrar de avisar.
+function overlayTopo() {
+  const al = document.getElementById('alertOverlay');
+  if (al && al.classList.contains('active')) return al;
+  return [...document.querySelectorAll('.modal-overlay.active')].pop() || null;
+}
+let _ovAtivo = null, _ovVolta = null;
+function overlaySync() {
+  const topo = overlayTopo();
+  if (topo === _ovAtivo) return;
+  const f = document.activeElement;
+  // sessão acabou no meio de uma frase: o foco (e o que está sendo digitado) fica no campo
+  const digitando = !!topo && topo.id === 'alertOverlay' && isEditingField();
+  if (topo && !_ovAtivo) _ovVolta = (f && f !== document.body) ? f : null;
+  _ovAtivo = topo;
+  window._ovSolta = digitando;
+  if (typeof window.syncAuthIsolation === 'function') window.syncAuthIsolation();
+  if (topo) {
+    if (!digitando && !topo.contains(document.activeElement)) { const cx = topo.querySelector('.modal-content, .alert-box'); if (cx) cx.focus({ preventScroll: true }); }
+    return;
+  }
+  let v = _ovVolta; _ovVolta = null;
+  if (v && !v.isConnected && v.dataset && v.dataset.key) v = document.querySelector(`.cal-cell[data-key="${CSS.escape(v.dataset.key)}"]`); // o calendário se refez
+  if (v && v.isConnected && v !== document.activeElement) v.focus({ preventScroll: true });
+}
+{
+  const obs = new MutationObserver(overlaySync);
+  document.querySelectorAll('.modal-overlay, .alert-overlay').forEach(el => obs.observe(el, { attributes: true, attributeFilter: ['class'] }));
+}
+document.addEventListener('touchstart', () => {}, { passive: true }); // no Safari, :active só existe com um ouvinte de toque
+document.addEventListener('keydown', (e) => {
+  if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey) return;
+  const topo = overlayTopo(), alvo = e.target && e.target.closest ? e.target : null;
+  if (topo && topo.id === 'alertOverlay') {
+    const campo = alvo && alvo.closest('input, textarea, select, [contenteditable]');
+    if (e.key === 'Escape' || (e.key === 'Enter' && !campo && !e.repeat)) { e.preventDefault(); document.getElementById('dismissAlert').click(); }
+    return;
+  }
+  if (topo && e.key === 'Escape') {
+    e.preventDefault();
+    const x = topo.querySelector('.modal-close');
+    if (x) x.click(); else topo.classList.remove('active');
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && !e.repeat && alvo && alvo.matches('.tab, .bar-col, .cal-cell, .cal-week-day')) { e.preventDefault(); alvo.click(); }
+});
 // Atalhos do app (manifest shortcuts / deep links: ?tab=history, ?quickstart=50)
 (function () {
   try {
@@ -12027,16 +12161,22 @@ setInterval(checkDayRollover, 60000); // pega a meia-noite e também o acordar d
 <script>
 // Mantem o app inacessivel enquanto o portao de login esta ativo.
 (function () {
+  var eraAuthed = false;
   function syncAuthIsolation() {
     var app = document.querySelector('.container');
     if (!app) return;
     var locked = !document.body.classList.contains('authed');
-    app.toggleAttribute('inert', locked);
-    app.setAttribute('aria-hidden', locked ? 'true' : 'false');
+    // saiu da conta com uma janela aberta: ela não pode seguir viva atrás do portão
+    if (locked && eraAuthed) document.querySelectorAll('.modal-overlay.active, .alert-overlay.active').forEach(function (el) { el.classList.remove('active'); });
+    eraAuthed = !locked;
+    var coberto = !window._ovSolta && !!document.querySelector('.modal-overlay.active, .alert-overlay.active');
+    app.toggleAttribute('inert', locked || coberto);
+    app.setAttribute('aria-hidden', (locked || coberto) ? 'true' : 'false');
     // o mini timer vive FORA do container — fecha ao deslogar (o CSS já esconde;
     // isto zera o estado aberto/rótulo do botão pra não vazar entre contas)
     if (locked) { try { if (typeof setMiniTimerOpen === 'function') setMiniTimerOpen(false); } catch (e) {} }
   }
+  window.syncAuthIsolation = syncAuthIsolation; // overlaySync chama quando uma janela abre ou fecha
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', syncAuthIsolation);
   else syncAuthIsolation();
   new MutationObserver(syncAuthIsolation).observe(document.body, { attributes: true, attributeFilter: ['class'] });

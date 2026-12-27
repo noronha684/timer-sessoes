@@ -99,6 +99,11 @@ await t('api-7 o backup volta inteiro para um banco vazio, em comandos que o D1 
   const maior = Math.max(...sql.map(c => Buffer.byteLength(c)));
   return { ok: foto(w) === foto(n) && maior < 100000 && n.sql('SELECT MIN(updated_at) m FROM settings')[0].m === 999, info: { comandos: sql.length, maior } };
 });
+await t('whoop: noite em dois sonos não encolhe quando o longo sai da página', async () => {
+  const w = await makeWorld(); tok(w, { e: Date.now() + 90 * DAY }); const n = Array.from({ length: 24 }, (_, i) => rec('p' + i, brt('2026-12-02T23:00:00') + i * DAY)).reverse();
+  const curto = rec('x2', brt('2026-12-02T04:30:00'), 2), longo = rec('x1', brt('2026-12-01T22:30:00'), 5), v = async (l) => { whoop(w, l); return (await w.call('POST', '/api/whoop/sync')).json.sleep['2026-12-01'].durationMin; };
+  const r = [await v([curto, longo]), await v([...n, curto]), await v(n)]; return { ok: r.every((x) => x === 300), info: r };
+});
 await t('whoop: depois de conectar, a janela do app volta sozinha para o app', async () => {
   const w = await makeWorld(); const c = await w.call('POST', '/api/whoop/connect', { body: {} }); const st = new URL(c.json.url).searchParams.get('state');
   route(w, '/oauth2/token', async () => w.jres({ access_token: 'n', refresh_token: 'r2', expires_in: 3600 })); route(w, '/user/profile', async () => w.jres({ user_id: 1 }));

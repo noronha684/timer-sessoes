@@ -778,6 +778,8 @@ async function whoopSync(env, uid) {
     const nk = temInicio ? whoopNightKey(e.start) : k;
     if (!kept[nk] || (e.durationMin || 0) > (kept[nk].durationMin || 0)) kept[nk] = e;
   }
+  // noite em dois sonos na borda da página: o longo já saiu dela e o curto ainda está; fica o longo
+  for (const k in kept) if (sleepByDate[k] && (kept[k].durationMin || 0) > (sleepByDate[k].durationMin || 0)) delete sleepByDate[k];
   sleep = { ...kept, ...sleep, ...sleepByDate };
   await env.DB.prepare(
     "INSERT INTO settings (uid, key, value, updated_at) VALUES (?, 'sleep', ?, ?) ON CONFLICT(uid, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"

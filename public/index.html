@@ -4624,7 +4624,7 @@ function guardarFimPend(p) {
 function adiarFim(tipo) {
   guardarFimPend({ tipo, sid: state.sessionId || state.startedAt, startedAt: state.startedAt, totalElapsedMs: state.totalElapsedMs,
     durationMs: state.durationMs, category: state.category, subcategory: state.subcategory || null, owner: state.owner || null,
-    local: timerLocalGesture, seg: currentSegStart, alerta: tipo === 'venceu' });
+    local: timerLocalGesture, seq: state.timerSeq || 0, seg: currentSegStart, alerta: tipo === 'venceu' });
   currentSegStart = null; // o trecho aberto só é gravado quando o fim real for conhecido
   // Solta a sessão como uma limpeza vinda do sync: não é gesto (não sobe o seq nem suja o timer,
   // senão um push republicaria com carimbo novo a sessão pausada que o pull vai trazer de volta)
@@ -4655,7 +4655,7 @@ async function conciliarFim() {
       ok = await Promise.race([pullFromCloud(), espera(4000)]) || lastPullOkAt >= desde;
     }
     if (_fimPend === p) resolverFim(!!ok);
-  } finally { _conciliando = false; }
+  } finally { _conciliando = false; if (_fimPend && _fimPend !== p) conciliarFim(); } // outra venceu durante a conferência desta
 }
 // A sessão já foi gravada por outro aparelho? O servidor guarda UM activeTimer: parar no celular e
 // começar outra apaga o "parei" da primeira, mas o registro dela chega no mesmo pull.
@@ -4686,7 +4686,8 @@ function aplicarFim(p, ok) {
   const reg = gravadaPorOutro({ ...p, paused: virada });
   if (state.running && (state.sessionId || state.startedAt) === p.sid) { credita = alerta = false; segFim = rt ? trecho() : null; } // segue viva: virou espelho daqui
   else if (rt && rt.stopped) { credita = alerta = false; segFim = rt.updatedAt; }              // pararam lá (e gravaram lá)
-  else if (rt && rt.by !== DEVICE_ID && !!rt.paused !== virada) { credita = alerta = false; segFim = virada ? null : trecho(); } // outro aparelho a conduziu depois de mim (pausou, ou retomou a minha pausada): ele fecha
+  // (só se o gesto dele for POSTERIOR ao meu: retomada feita sem rede ainda não chegou ao servidor)
+  else if (rt && rt.by !== DEVICE_ID && !!rt.paused !== virada && (!p.local || (Number(rt.seq) || 0) >= (p.seq || 0))) { credita = alerta = false; segFim = virada ? null : trecho(); } // outro aparelho a conduziu depois de mim (pausou, ou retomou a minha pausada): ele fecha
   else if (reg) { credita = alerta = false; segFim = reg.at === p.sid ? null : reg.at; }
   else if (alheia && !ok) credita = false; // espelho sem resposta: quem conduz a sessão grava
   if (credita) {
@@ -6980,7 +6981,7 @@ function restoreTimerState() {
     if (saved.owner && saved.owner !== DEVICE_ID && !saved.local) return;
     guardarFimPend({ tipo: virada ? 'virada' : 'venceu', sid: saved.sessionId || saved.startedAt, startedAt: saved.startedAt,
       totalElapsedMs: saved.totalElapsedMs || 0, durationMs: saved.durationMs, category: saved.category, subcategory: saved.subcategory || null,
-      owner: saved.owner || null, local: !!saved.local, seg: (saved.paused || saved.owner) ? null : (saved.currentSegStart || saved.startedAt), alerta: false, boot: venceu });
+      owner: saved.owner || null, local: !!saved.local, seq: saved.timerSeq || 0, seg: (saved.paused || saved.owner) ? null : (saved.currentSegStart || saved.startedAt), alerta: false, boot: venceu });
     return;
   }
 

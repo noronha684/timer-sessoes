@@ -224,6 +224,41 @@ const C = {
     await PC.wake(); await PC.sync(1500); await PC.close(); await PC.open(); await PC.sync(1500); const s = await PC.st(); PC.errors = [];
     const nSeg = await PC.eval(() => Object.values(loadSegments()).flat().length); return { lab, ok: perto(tot(lab), 60) && locTot(s) === 60 && nSeg === 1, v: { srv: linhas(lab), local: loc(s), trechos: nSeg }, devs: [PC] };
   },
+  // retomada feita sem rede: o servidor ainda diz "pausada pelo PC", mas o último gesto é o meu
+  async r1_retomou_sem_rede() {
+    const lab = await launch({ start: '2027-01-04T10:00' }); const PC = await lab.device('PC'), CEL = await lab.device('CEL', { device: 'iPhone 15' });
+    await pausaStart(CEL); await PC.pull(); await passos(lab, 20, [PC, CEL]); await PC.click('#pauseBtn'); await PC.sync(); await CEL.pull();
+    lab.server.offline.add('CEL'); await CEL.click('#pauseBtn'); await CEL.sync(); await passos(lab, 42, [PC, CEL]); await CEL.run(30000); await CEL.settle(50);
+    const c = await CEL.st(); lab.server.offline.delete('CEL'); await CEL.sync(1500); await passos(lab, 2, [CEL, PC]); await PC.pull(); const p = await PC.st();
+    return { lab, ok: perto(locTot(c), 60) && perto(tot(lab), 60) && !p.running && perto(locTot(p), 60), v: { cel: loc(c), pc: [p.running, loc(p)], srv: linhas(lab) }, devs: [PC, CEL] };
+  },
+  async r2_retomou_sem_rede_dormiu() {
+    const lab = await launch({ start: '2027-01-04T10:00' }); const PC = await lab.device('PC'), CEL = await lab.device('CEL', { device: 'iPhone 15' });
+    await pausaStart(CEL); await PC.pull(); await passos(lab, 20, [PC, CEL]); await PC.click('#pauseBtn'); await PC.sync(); await CEL.pull();
+    lab.server.offline.add('CEL'); await CEL.click('#pauseBtn'); await CEL.sync(); await lab.advance(60 * MIN, { jump: [PC] }); lab.server.offline.delete('CEL'); await CEL.wake(); await CEL.sync(1500);
+    for (let i = 0; i < 6; i++) { await CEL.run(3000); await CEL.settle(50); } await PC.pull(); const p = await PC.st();
+    return { lab, ok: perto(tot(lab), 60) && !p.running && lab.server.sessionRows().length === 1, v: { srv: linhas(lab), pc: p.running }, devs: [PC, CEL] };
+  },
+  async r3_reabriu_sem_rede() {
+    const lab = await launch({ start: '2027-01-04T10:00' }); const PC = await lab.device('PC'), CEL = await lab.device('CEL', { device: 'iPhone 15' });
+    await pausaStart(CEL); await PC.pull(); await passos(lab, 20, [PC, CEL]); await PC.click('#pauseBtn'); await PC.sync(); await CEL.pull();
+    lab.server.offline.add('CEL'); await CEL.click('#pauseBtn'); await CEL.sync(); await lab.advance(10 * MIN, { jump: [CEL] }); await CEL.close(); await lab.advance(50 * MIN, { jump: [PC] });
+    lab.server.offline.delete('CEL'); await CEL.open(); for (let i = 0; i < 6; i++) { await CEL.run(3000); await CEL.settle(50); } await CEL.sync(1500);
+    return { lab, ok: perto(tot(lab), 60), v: linhas(lab), devs: [PC, CEL] };
+  },
+  async r5_pausou_sem_rede_e_virou_o_dia() {
+    const lab = await launch({ start: '2027-01-04T23:00' }); const PC = await lab.device('PC'), CEL = await lab.device('CEL', { device: 'iPhone 15' });
+    await pausaStart(CEL); await PC.pull(); await passos(lab, 20, [PC, CEL]); await PC.click('#pauseBtn'); await PC.sync(); await CEL.pull(); await CEL.click('#pauseBtn'); await CEL.sync(); await PC.pull();
+    await passos(lab, 20, [PC, CEL]); lab.server.offline.add('PC'); await PC.click('#pauseBtn'); await PC.sync(); await lab.advance(90 * MIN, { jump: [PC] }); for (let i = 0; i < 45; i++) { await PC.run(3000); await PC.settle(20); }
+    const p = await PC.st(); return { lab, ok: perto(locTot(p), 40, 1), v: { pc: loc(p), srv: linhas(lab) }, devs: [PC, CEL] };
+  },
+  async r4_segunda_vence_na_conferencia() {
+    const lab = await launch({ start: '2027-01-04T10:00' }); const CEL = await lab.device('CEL', { device: 'iPhone 15' });
+    await CEL.click('#startBtn'); await CEL.sync(); lab.server.offline.add('CEL'); await lab.advance(90 * MIN, {}); await CEL.wake(); await CEL.run(3000); await CEL.settle(50);
+    await CEL.click('#startBtn'); await CEL.run(500); await CEL.settle(50); await lab.advance(70 * MIN, {}); await CEL.wake(); await CEL.settle(100);
+    for (let i = 0; i < 45; i++) { await CEL.run(3000); await CEL.settle(20); } const c = await CEL.st(); lab.server.offline.delete('CEL'); await CEL.sync(1500); await passos(lab, 2, [CEL]);
+    return { lab, ok: perto(locTot(c), 120) && perto(tot(lab), 120), v: { cel: loc(c), srv: linhas(lab) }, devs: [CEL] };
+  },
 };
 // versões misturadas: um aparelho ainda na v178
 async function misto(nome, pcIdx, celIdx, cen) {
@@ -243,6 +278,7 @@ const NOMES = {
   f: 'parou e começou outra, os dois acordados', g: 'outra completa com o PC dormindo', h: 'outra rodando quando o PC acorda', h2: 'outra começou sem saber da minha', i: 'fim normal na tela, sem espera', j: 'fim sem rede na tela', k: 'sem rede, acorda tarde',
   l: 'rede volta 8 s depois de acordar', m: 'pausada ontem, foco hoje', n: 'pausa 23h50, foco 0h10', n2: 'pausada na virada com o PC ligado', o: 'pausada parada no outro', p: 'fim de semana inteiro dormindo', q: 'os dois concluem juntos', r: 'só o espelho está vivo',
   s: 'atalho de início com sessão vencida', t: 'começa outra durante a conferência', u: 'recarrega no meio da conferência', v: 'dono reassume e retoma', w: 'janela do Windows minimizada', y1: 'espelho sem rede no zero', y2: 'espelho sem rede, dono pausou', z: 'armazenamento cheio',
+  r1: 'retomou sem rede e foi até o fim', r2: 'retomou sem rede e dormiu', r3: 'retomou sem rede, fechou e reabriu', r4: 'outra vence durante a conferência', r5: 'pausou sem rede e virou o dia',
 };
 const cena = (nome, fn, misto) => ({ nome, async run(ok) {
   const velho = misto ? appVelho() : null;

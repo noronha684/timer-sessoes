@@ -192,7 +192,7 @@ Auditoria da v178 em 12 frentes, correções em paralelo e revisão adversarial.
 - **Envio enxuto** (`enxugarPayload`, `srvVisto` em `timerSrvVisto`): só vai o que o servidor ainda não tem; envio completo uma vez por dia. Motivo: o corpo passava do limite de 64 KB do `keepalive` e o flush no fechamento sempre falhava. `beaconPush` não passa de 60 KB.
 - **`iguais`** na resposta do push é a confirmação EXPLÍCITA de que o servidor já tem aquele valor. "Não voltou no eco" não quer dizer aceito (a API antiga não manda `iguais`). Blob versionado recusado sempre volta no eco.
 - **Pendência única** (`envio`, `envioPende`, `repetePendente`): falha de rede fica pendente, repete e aparece no painel da conta ("Envio pendente") e no ponto do chip.
-- **Fim de sessão conferido** (`adiarFim/conciliarFim/resolverFim`): sessão que venceu com o app parado espera o servidor antes de creditar (outro aparelho pode ter parado ou pausado). Teste que chama `restoreTimerState()` precisa de `resolverFim(true)` em seguida.
+- **Fim de sessão conferido** (`adiarFim/conciliarFim/resolverFim`): sessão que venceu com o app parado espera o servidor antes de creditar (outro aparelho pode ter parado ou pausado). Teste que chama `restoreTimerState()` precisa de `resolverFim(true)` em seguida. A pendência leva o `seq` do último gesto daqui: estado do outro aparelho só manda se for POSTERIOR (retomada sem rede ainda não chegou ao servidor, e a sessão sumia).
 - API: `loadFullSnapshot` lê tudo num `env.DB.batch` só, e o `serverStamp` sai das mesmas linhas.
 - **Atualização do app** (`swHoraBoa/swTenta`): versão nova não recarrega com sessão rodando nem com texto pela metade; espera a tela ser escondida e devolve aba e rascunho.
 

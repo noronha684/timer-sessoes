@@ -318,17 +318,18 @@
       localStorage.setItem('timerEvents', '{}');
       const total = () => Object.values(loadEvents()).reduce((a, l) => a + l.length, 0);
       const proxDia = (dow) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + ((dow - d.getDay() + 7) % 7)); return dateKey(d); };
-      t('agenda-modelo: nada é gravado antes do gesto', !agendaSemanaCarregada() && total() === 0);
-      const r1 = aplicarAgendaSemana();
-      t('agenda-modelo: carrega todos os blocos', r1.n >= 45 && total() === r1.n);
-      aplicarAgendaSemana();
-      t('agenda-modelo: recarregar não duplica', total() === r1.n);
-      const ter = eventsForDay(proxDia(2)).map((e) => e.text).join('|');
-      t('agenda-modelo: terça tem Orizon, almoço e jantar', ter.includes('Orizon · bloco 1') && ter.includes('Almoço') && ter.includes('Jantar'));
-      const seg = eventsForDay(proxDia(1)).map((e) => e.text).join('|');
-      t('agenda-modelo: segunda tem Spravato e Orizon leve', seg.includes('Spravato') && seg.includes('Orizon leve'));
-      const spr = eventsForDay(proxDia(1)).find((e) => e.text.startsWith('Spravato'));
-      t('agenda-modelo: Spravato às 07:00, saúde, semanal', spr && spr.time === '07:00' && spr.cat === 'saude' && spr.recur === 'weekly');
+      const keepP = localStorage.getItem('timerH2Plan');
+      const vis = (q) => $$(q).style.display !== 'none';
+      localStorage.setItem('timerH2Plan', JSON.stringify(Object.assign(loadH2(), { agendaModelo: [] })));
+      renderCalendar();
+      t('agenda-modelo: conta sem modelo não vê botão nenhum e o código não traz agenda', !vis('#calAgendaLoad') && !vis('#calAgendaDel') && typeof AGENDA_SEMANA === 'undefined' && total() === 0);
+      const seedEv = {}; seedEv[proxDia(1)] = [{ id: 'agsem-0-1', text: 'Bloco A', time: '08:00', cat: 'trabalho', recur: 'weekly', done: false }]; seedEv[proxDia(2)] = [{ id: 'agsem-0-2', text: 'Bloco A', time: '08:00', cat: 'trabalho', recur: 'weekly', done: false }, { id: 'agsem-1-2', text: 'Bloco B', recur: 'weekly', done: false }];
+      saveEvents(seedEv); renderCalendar();
+      $$('#calAgendaDel').click();
+      t('agenda-modelo: remover guarda o modelo na conta e oferece carregar', total() === 0 && loadH2().agendaModelo.length === 3 && vis('#calAgendaLoad') && !vis('#calAgendaDel'));
+      $$('#calAgendaLoad').click();
+      const ter = eventsForDay(proxDia(2));
+      t('agenda-modelo: carregar devolve os mesmos ids, dias e horários', total() === 3 && ter.length === 2 && ter.some((e) => e.id === 'agsem-0-2' && e.time === '08:00' && e.recur === 'weekly') && eventsForDay(proxDia(1)).length === 1);
       renderCalendar();
       t('agenda-modelo: botão "remover" aparece com agenda carregada', $$('#calAgendaDel').style.display !== 'none');
       t('agenda-modelo: NÃO inunda o radar de prazos', !h2Deadlines().some((d) => d.src === 'agenda' && /^agsem-/.test(String(d.evid || ''))));
@@ -338,6 +339,7 @@
       removerAgendaSemana();
       t('agenda-modelo: remover limpa só os blocos do modelo', !agendaSemanaCarregada() && total() === 1);
       if (keepE == null) localStorage.removeItem('timerEvents'); else localStorage.setItem('timerEvents', keepE);
+      if (keepP != null) localStorage.setItem('timerH2Plan', keepP); else localStorage.removeItem('timerH2Plan');
       renderCalendar();
     }
 

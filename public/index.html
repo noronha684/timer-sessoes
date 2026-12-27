@@ -1369,6 +1369,8 @@ window.firebaseConfig = {
     border-radius: 999px; padding: 5px 12px;
     display: inline-flex; align-items: center; gap: 6px;
   }
+  .folga-ate { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+  .folga-ate input { min-width: 156px; } /* data em 16 px + ícone, sem cortar */
   .day-summary .chip i { width: 7px; height: 7px; border-radius: 50%; }
   .day-summary .chip i.focus { background: var(--accent); }
   .day-summary .chip i.sleep { background: #7d8ea1; }
@@ -3544,7 +3546,7 @@ window.firebaseConfig = {
     <div class="cal-grid" id="calGrid"></div>
     <div class="cal-week-list" id="calWeekList" style="display:none"></div>
     <div class="cal-agenda-box">
-      <button class="manual-session-btn" id="calAgendaLoad">Carregar agenda-modelo da semana</button>
+      <button class="manual-session-btn" id="calAgendaLoad" style="display:none">Carregar agenda-modelo da semana</button>
       <button class="manual-session-btn" id="calAgendaDel" style="display:none">Remover agenda-modelo</button>
     </div>
   </div>
@@ -3552,6 +3554,8 @@ window.firebaseConfig = {
 
   <div class="panel" id="plano-panel">
     <div class="dl-card" id="deadlineRadar" style="display:none"></div>
+
+    <div class="tasks-card d2-dp" id="setupCard" style="display:none"></div>
 
     <div class="plan-today-card" id="planTodayCard"></div>
 
@@ -3620,6 +3624,8 @@ window.firebaseConfig = {
     <div class="sync-status" id="syncStatus"></div>
     <div id="syncConnected" style="display:none">
       <div class="user-info" id="userInfo"></div>
+      <button type="button" class="rot-pill" id="backupBtn" style="display:block;margin:0 auto 6px">Baixar backup (.json)</button>
+      <div class="h2-note" id="backupInfo" style="text-align:center;margin:0 0 14px;font-size:11px"></div>
       <button class="sync-danger-btn" id="disconnectBtn">Sair da conta</button>
     </div>
     <div class="h2-note" id="appVersionLine" style="margin-top:12px;font-size:11px"></div>
@@ -4883,27 +4889,39 @@ function xpLevelOf(xp) {
 }
 function rotinaDone(D, dk_, id) { return D['rot_' + dk_ + '_' + id] === 1; }
 function isDiaLeve(D, dk_) { return D['leve_' + dk_] === 1; }
+// Folga marcada pelo dono (`folga_<dia>` no doc h2Plan, só por gesto no modal do Calendário).
+// Memo pela string crua, guardado na própria função (sem let: dayTargetMs pode rodar no boot).
+function isFolgaDay(k) {
+  const raw = localStorage.getItem('timerH2Plan') || '';
+  if (isFolgaDay.raw !== raw) {
+    isFolgaDay.raw = raw; isFolgaDay.set = new Set();
+    if (raw.includes('"folga_')) { try { const D = JSON.parse(raw); for (const c in D) if (D[c] === 1 && c.startsWith('folga_')) isFolgaDay.set.add(c.slice(6)); } catch {} }
+  }
+  return isFolgaDay.set.has(k);
+}
+// Dia útil sem meta: 'feriado' (nacional; véspera B3 não), 'folga' (marcada) ou ''
+function diaLivre(k) {
+  let hol = null;
+  try { hol = holidayFor(k); } catch {} // const declarado mais abaixo
+  return hol && !hol.b3 ? 'feriado' : (isFolgaDay(k) ? 'folga' : '');
+}
 function dayTargetMs(d, plan, semFeriado) {
   if (!plan) return 0;
   // Feriado nacional = folga neutra (alvo 0): não quebra a sequência nem cobra missão de
   // meta. Véspera B3 (24/31-dez) NÃO é folga — mesma regra do weekdaysBetween.
   // semFeriado: devolve a grade crua (o dayXpInfo usa pra não tirar missão de feriado
   // TRABALHADO). try: holidayFor usa um const declarado mais abaixo.
-  let hol = null;
-  try { hol = holidayFor(dateKey(d)); } catch {}
-  if (!semFeriado && hol && !hol.b3) return 0;
+  if (!semFeriado && diaLivre(dateKey(d))) return 0;
   const idx = (d.getDay() + 6) % 7;
   let h = 0;
   for (const cat in plan) h += Number((plan[cat] || [])[idx]) || 0;
   return h * 3600000;
 }
-// horas-alvo da categoria no dia d; feriado nacional = 0 (véspera B3 segue dia útil)
+// horas-alvo da categoria no dia d; feriado nacional e folga marcada = 0 (véspera B3 segue dia útil)
 function catTargetH(plan, cat, d) {
-  let hol = null; try { hol = holidayFor(dateKey(d)); } catch {}
-  if (hol && !hol.b3) return 0;
+  if (diaLivre(dateKey(d))) return 0;
   return Number(((plan || {})[cat] || [])[(d.getDay() + 6) % 7]) || 0;
 }
-function isHolidayOff(d) { let hol = null; try { hol = holidayFor(dateKey(d)); } catch {} return !!(hol && !hol.b3); }
 // Cadeia de combo do dia. liveStart/liveMs: sessão em andamento (ainda fora do history).
 function comboChain(list, liveStart, liveMs) {
   const ss = (list || []).filter((s) => s && Number.isFinite(s.at) && s.durationMs >= 60000).sort((a, b) => a.at - b.at);
@@ -5147,7 +5165,7 @@ function renderXpLine() {
       const hoje = dateKey(new Date());
       const D = loadH2();
       rl.innerHTML = XP_ROTINA.map((it) => `<button type="button" aria-pressed="${!!rotinaDone(D, hoje, it.id)}" class="rot-pill${rotinaDone(D, hoje, it.id) ? ' on' : ''}" data-rot="${it.id}">${it.label} <i>+${it.xp}</i></button>`).join('')
-        + `<button type="button" aria-pressed="${!!isDiaLeve(D, hoje)}" class="rot-pill leve${isDiaLeve(D, hoje) ? ' on' : ''}" data-rot="leve" title="meta do dia pela metade; não quebra a sequência">dia leve</button>`;
+        + `<button type="button" aria-pressed="${!!isDiaLeve(D, hoje)}" class="rot-pill leve${isDiaLeve(D, hoje) ? ' on' : ''}" data-rot="leve" title="meta do dia pela metade; 30 XP já mantêm a sequência. Férias e folga: toque no dia, no Calendário">dia leve</button>`;
       rl.style.display = '';
     }
     renderRewardLine(xp);
@@ -5543,7 +5561,7 @@ function getMonthData(offset) {
 function updateChartDetail() {
   const detail = $('#chartDetail');
   if (!selectedDate) {
-    detail.innerHTML = '<div class="chart-detail-empty">Selecione uma barra pra ver os detalhes do dia.</div>';
+    detail.innerHTML = '<div class="chart-detail-empty">' + (Object.keys(loadHistory()).length ? 'Selecione uma barra pra ver os detalhes do dia.' : 'Ainda sem sessões. Inicie a primeira na aba Timer: ela aparece aqui na hora.') + '</div>';
     return;
   }
   const history = loadHistory();
@@ -5615,7 +5633,13 @@ function renderHeatmap() {
   c.innerHTML = `
     <div class="hm-head"><span class="hm-title">último ano</span><span class="hm-total">${formatDuration(total)}</span></div>
     <div class="hm-grid">${cells}</div>
-    <div class="hm-rec">recordes — dia ${rec.bestDayMs ? formatDuration(rec.bestDayMs) + ' (' + dm(rec.bestDayKey) + ')' : '—'} · semana ${rec.bestWeekMs ? formatDuration(rec.bestWeekMs) + ' (' + dm(rec.bestWeekKey) + ')' : '—'} · maior streak ${rec.bestStreak || 0}d</div>
+    <div class="hm-rec"${rec.bestDayMs ? '' : ' style="display:none"'}>recordes — dia ${rec.bestDayMs ? formatDuration(rec.bestDayMs) + ' (' + dm(rec.bestDayKey) + ')' : '—'} · semana ${rec.bestWeekMs ? formatDuration(rec.bestWeekMs) + ' (' + dm(rec.bestWeekKey) + ')' : '—'} · maior streak ${rec.bestStreak || 0}d</div>
+    ${(() => {
+      const A = {};
+      for (const k in history) { const v = Object.values(history[k]).reduce((a, b) => a + b, 0); if (v > 0) { const y = k.slice(0, 4); (A[y] = A[y] || { ms: 0, n: 0 }).ms += v; A[y].n++; } }
+      const ys = Object.keys(A).sort().reverse();
+      return ys.length > 1 ? `<div class="hm-rec">${ys.map(y => `${y} ${formatDuration(A[y].ms)} em ${A[y].n} ${A[y].n === 1 ? 'dia' : 'dias'}`).join(' · ')}</div>` : '';
+    })()}
     <div class="hm-rec">${(() => {
       const car = computeCareer();
       const marco = car.nextH ? `próximo marco ${car.nextH}h — faltam ${formatDuration(car.nextH * 3600000 - car.totalMs)}` : 'todos os marcos batidos 🏁';
@@ -5915,6 +5939,28 @@ function buildSyncPayload() {
   };
 }
 
+// Backup em arquivo: só leitura do aparelho (nada de token, sessão em andamento ou id do aparelho)
+function backupObj() {
+  return { app: 'timer-sessoes', v: 1, at: new Date().toISOString(),
+    history: loadHistory(), sessions: loadSessions(), categories: loadCategories(), stamps: blobStamps,
+    settings: { subcategories: loadSubcats(), sleep: loadSleep(), segments: loadSegments(), goals: loadGoals(), weekPlan: loadWeekPlan(),
+      tasks: loadTasks(), h2Plan: loadH2(), events: loadEvents(), target: loadTarget() } };
+}
+async function baixarBackup() {
+  const txt = JSON.stringify(backupObj()), nome = 'timer-backup-' + dateKey(new Date()) + '.json';
+  // iPhone INSTALADO: <a download> de blob abre uma tela sem volta (WebKit 236943) — só a folha de compartilhar
+  if (navigator.standalone) {
+    for (const [ext, tipo] of [['.json', 'application/json'], ['.txt', 'text/plain']]) {
+      const f = new File([txt], nome.replace('.json', ext), { type: tipo });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f] }); return 'ok'; } catch (e) { return e && e.name === 'AbortError' ? '' : 'erro'; } }
+    }
+    return (await copyPlain(txt)) ? 'copiado' : 'erro';
+  }
+  const u = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = u; a.download = nome; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+  return 'ok';
+}
 let _lastIdToken = null; // último token válido, pro flush síncrono (keepalive) no pagehide
 // Cabeçalhos autenticados: anexa o ID token do Firebase (Bearer) pra API verificar quem é
 async function authHeaders(base, forceRefresh) {
@@ -6461,6 +6507,10 @@ $('#syncModalClose').addEventListener('click', () => $('#syncModal').classList.r
 $('#syncModal').addEventListener('click', (e) => {
   if (e.target.id === 'syncModal') $('#syncModal').classList.remove('active');
 });
+$('#backupBtn').addEventListener('click', async () => {
+  const S = loadSessions(), n = Object.values(S).reduce((a, l) => a + l.length, 0), res = await baixarBackup();
+  $('#backupInfo').textContent = res === 'ok' ? `${n} sessões · ${h2Sem().label}` : res === 'copiado' ? 'Copiado: cole num arquivo de texto' : res ? 'Não foi possível gerar o arquivo' : '';
+});
 $('#disconnectBtn').addEventListener('click', async () => {
   if (!confirm('Sair da conta? O app volta pra tela de login; seus dados continuam salvos na nuvem e neste aparelho.')) return;
   $('#syncModal').classList.remove('active');
@@ -6644,6 +6694,7 @@ function whoopUid() {
 async function whoopAutoSync() {
   const uid = whoopUid();
   if (!uid || !document.body.classList.contains('authed')) return;
+  if (!h2IsOwner() && !Object.keys(loadSleep()).length) return; // convidado sem Whoop: não há o que puxar
   const last = Number(localStorage.getItem('timerWhoopAutoAt') || 0);
   if (Date.now() - last < 6 * 3600000) return;
   try { localStorage.setItem('timerWhoopAutoAt', String(Date.now())); } catch {}
@@ -6813,17 +6864,20 @@ function renderAgenda() {
 
   track.innerHTML = hoursCol + cols;
 
-  // Resumo da semana
+  // Resumo da semana (Sono só para quem tem alguma noite registrada)
+  const temSono = Object.keys(loadSleep()).length > 0;
   const summary = $('#agendaSummary');
   summary.innerHTML = `
     <div class="stat-box">
       <div class="stat-label">Foco na semana</div>
       <div class="stat-value">${totalFocusMs > 0 ? formatDuration(totalFocusMs) : '0min'}</div>
     </div>
-    <div class="stat-box">
+    ${temSono ? `<div class="stat-box">
       <div class="stat-label">Sono na semana</div>
       <div class="stat-value">${totalSleepMs > 0 ? formatDuration(totalSleepMs) : '0min'}</div>
-    </div>`;
+    </div>` : ''}`;
+  const lgS = document.querySelector('.agenda-legend .agenda-dot.sleep');
+  if (lgS) lgS.parentElement.style.display = temSono ? '' : 'none';
 }
 
 $('#agendaPrev').addEventListener('click', () => { agendaWeekOffset--; renderAgenda(); });
@@ -6875,8 +6929,7 @@ function weekdaysBetween(start, end) {
   const d = new Date(start.getFullYear(), start.getMonth(), start.getDate());
   while (d <= end) {
     const dow = d.getDay();
-    const hol = (typeof holidayFor === 'function') ? holidayFor(dateKey(d)) : null;
-    if (dow >= 1 && dow <= 5 && !(hol && !hol.b3)) c++;
+    if (dow >= 1 && dow <= 5 && !diaLivre(dateKey(d))) c++;
     d.setDate(d.getDate() + 1);
   }
   return c;
@@ -6917,8 +6970,7 @@ function renderMonthGoal() {
   const diasUteisMes = weekdaysBetween(firstDay, lastDay);
   const metaDiariaMs = (metaHoras / diasUteisMes) * 3600000;
   const isWeekend = (now.getDay() === 0 || now.getDay() === 6);
-  const holHoje = (typeof holidayFor === 'function') ? holidayFor(dateKey(now)) : null;
-  const feriadoHoje = !!(holHoje && !holHoje.b3); // véspera B3 não é folga de meta
+  const livreHoje = diaLivre(dateKey(now)); // véspera B3 não é folga de meta
 
   // Anel = progresso de HOJE contra a meta diária
   const pct = metaDiariaMs > 0 ? Math.min(100, (feitoHojeMs / metaDiariaMs) * 100) : 0;
@@ -6934,7 +6986,7 @@ function renderMonthGoal() {
   expEl.textContent = feitoHojeMs > 0 ? formatDuration(feitoHojeMs) : '0min';
   expEl.classList.toggle('ahead', feitoHojeMs >= metaDiariaMs);
   expEl.classList.remove('behind');
-  $('#mgTodaySub').textContent = isWeekend ? 'fim de semana' : feriadoHoje ? 'feriado' : `meta ${formatDuration(metaDiariaMs)}`;
+  $('#mgTodaySub').textContent = isWeekend ? 'fim de semana' : livreHoje ? livreHoje : `meta ${formatDuration(metaDiariaMs)}`;
 
   // Direita: progresso no mês
   $('#mgRemaining').textContent = formatDuration(feitoMs);
@@ -7332,18 +7384,28 @@ function sleepForDay(key) {
 // Cada tópico/item da semana N vira uma linha num dia: por padrão a SEXTA da semana
 // (última sexta dentro da janela s..e; fallback fim da janela); arrastar o chip pra
 // outro dia DA MESMA SEMANA grava override wkday_<n>_<slug> no doc h2Plan (sincroniza).
+// Semana corrente (no fim de semana e até 14 dias antes do início, a próxima) SEM nenhum tópico
+// nem item: devolve a semana a escrever; senão null. Só leitura.
+function d2BlankWeek() {
+  const w = h2CurrentWeek();
+  if (!w || w.s > h2AddDays(dateKey(new Date()), 14)) return null;
+  const D = loadH2();
+  if (h2WkTopics(D['wkw_' + w.n] != null ? D['wkw_' + w.n] : w.w).length) return null;
+  const firsts = h2WkFirstWeeks();
+  return h2WkItemsArr(D).some(it => (it.text || '').trim() && h2ItemAppliesTo(it, w.n, firsts)) ? null : w;
+}
+function d2Dm(k) { return String(k).slice(8, 10) + '/' + ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'][Number(String(k).slice(5, 7)) - 1]; } // lista própria: roda no boot, antes do const PT_MONTHS_ABBR
 function h2WeekDefaultDay(x) {
   const s = new Date(x.s + 'T00:00:00');
   let def = x.e;
   for (let d = new Date(x.e + 'T00:00:00'); d >= s; d.setDate(d.getDate() - 1)) {
     if (d.getDay() === 5) { def = dateKey(d); break; }
   }
-  // feriado nacional no dia padrão (Sexta-feira Santa): recua pro dia útil anterior da semana
+  // feriado nacional (Sexta-feira Santa) ou folga no dia padrão: recua pro dia útil anterior da semana
   for (let d = new Date(def + 'T00:00:00'); d >= s; d.setDate(d.getDate() - 1)) {
     const wd = d.getDay();
     if (wd === 0 || wd === 6) continue;
-    let h = null; try { h = holidayFor(dateKey(d)); } catch {}
-    if (h && !h.b3) continue;
+    if (diaLivre(dateKey(d))) continue;
     return dateKey(d);
   }
   return def;
@@ -7420,11 +7482,11 @@ function renderCalMonth() {
     const focusMs = focusTotalForDay(key);
     const sleepMs = sleepForDay(key);
 
-    const hol = holidayFor(key);
+    const hol = holidayFor(key), folga = isFolgaDay(key);
     const dayPlan = planMap[key] || [];
     let nEv = 2, nPl = 3;
     if (estreito) {
-      const vagas = hol ? 2 : 3, tot = dayEvents.length + dayPlan.length;
+      const vagas = hol || folga ? 2 : 3, tot = dayEvents.length + dayPlan.length;
       const cabem = tot > vagas ? vagas - 1 : vagas;
       nEv = Math.min(dayEvents.length, cabem); nPl = Math.max(0, cabem - nEv);
     }
@@ -7443,10 +7505,11 @@ function renderCalMonth() {
     if (focusMs > 0) dots.push('<span class="cal-dot focus"></span>');
     if (sleepMs > 0) dots.push('<span class="cal-dot sleep"></span>');
     const dotsHtml = dots.length ? `<div class="cal-dots">${dots.join('')}</div>` : '';
-    const holHtml = hol ? `<div class="cal-holiday" title="${escapeHtml(hol.name)}">${escapeHtml(hol.name)}</div>` : '';
+    const holTxt = folga ? 'folga' : hol ? escapeHtml(hol.name) : '';
+    const holHtml = holTxt ? `<div class="cal-holiday" title="${holTxt}">${holTxt}</div>` : '';
 
     cells.push(`
-      <div class="cal-cell ${otherMonth ? 'other-month' : ''} ${key === todayKey ? 'today' : ''} ${hol ? 'holiday' : ''}" data-key="${key}"${otherMonth ? '' : ` role="button" tabindex="0" aria-label="${PLAN_DAY_FULL[(d.getDay() + 6) % 7]} ${d.getDate()}/${d.getMonth() + 1}${hol ? ', ' + escapeHtml(hol.name) : ''}, abrir o dia"`}>
+      <div class="cal-cell ${otherMonth ? 'other-month' : ''} ${key === todayKey ? 'today' : ''} ${holTxt ? 'holiday' : ''}" data-key="${key}"${otherMonth ? '' : ` role="button" tabindex="0" aria-label="${PLAN_DAY_FULL[(d.getDay() + 6) % 7]} ${d.getDate()}/${d.getMonth() + 1}${holTxt ? ', ' + holTxt : ''}, abrir o dia"`}>
         <div class="cal-daynum">${d.getDate()}</div>
         ${holHtml}
         <div class="cal-events">${evHtml}${moreHtml}${planHtml}${planMoreHtml}</div>
@@ -7548,6 +7611,44 @@ function bindCalPlanDrag() {
   });
 }
 
+// Folga: só dia útil que não é feriado nacional (ou fim de semana com meta na grade)
+function podeFolga(k) {
+  let hol = null; try { hol = holidayFor(k); } catch {}
+  if (hol && !hol.b3) return false;
+  const d = new Date(k + 'T12:00:00'), dow = d.getDay();
+  return (dow >= 1 && dow <= 5) || dayTargetMs(d, loadWeekPlan(), true) > 0;
+}
+function folgaHtml(k) {
+  if (!podeFolga(k)) return '';
+  const on = isFolgaDay(k);
+  return `<button type="button" class="rot-pill${on ? ' on' : ''}" id="folgaBtn" aria-pressed="${on}">folga · sem meta</button>`
+    + `<label class="folga-ate">até <input type="date" class="ev-time-input" id="folgaAte" min="${k}" aria-label="Folga até"></label>`;
+}
+// Uma escrita por gesto. Vale do dia aberto até a data do campo (no máximo 60 dias).
+function setFolga(k1, k2, on) {
+  const D = loadH2(), d = new Date(k1 + 'T12:00:00');
+  for (let i = 0; i < 60; i++) {
+    const k = dateKey(d);
+    if (i && !(k2 && k <= k2)) break;
+    if (!on) delete D['folga_' + k];
+    else if (podeFolga(k)) D['folga_' + k] = 1; // 'dia leve' fica: apagá-lo tirava XP de missão
+    d.setDate(d.getDate() + 1);
+  }
+  saveH2(D);
+  xpReset();
+  renderCalendar(); renderToday(); renderGoals();
+  if (typeof refreshWeekPlanSafe === 'function') refreshWeekPlanSafe();
+}
+document.getElementById('daySummary').addEventListener('click', (e) => {
+  if (!e.target.closest('#folgaBtn')) return;
+  const ate = $('#folgaAte').value;
+  setFolga(dayModalKey, ate, !isFolgaDay(dayModalKey));
+  const b = $('#folgaBtn'), on = isFolgaDay(dayModalKey);
+  b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+});
+document.getElementById('daySummary').addEventListener('change', (e) => {
+  if (e.target.id === 'folgaAte' && e.target.value > dayModalKey && isFolgaDay(dayModalKey)) setFolga(dayModalKey, e.target.value, true);
+});
 function openDayModal(key) {
   dayModalKey = key;
   const d = new Date(key + 'T00:00:00');
@@ -7560,7 +7661,7 @@ function openDayModal(key) {
   const chips = [];
   if (focusMs > 0) chips.push(`<span class="chip"><i class="focus"></i> ${formatDuration(focusMs)} foco</span>`);
   if (sleepMs > 0) chips.push(`<span class="chip"><i class="sleep"></i> ${formatDuration(sleepMs)} sono</span>`);
-  summary.innerHTML = chips.join('');
+  summary.innerHTML = chips.join('') + folgaHtml(key);
 
   newEventCat = '';
   $('#newEventTime').value = '';
@@ -7630,33 +7731,9 @@ function addEvent() {
 }
 
 // ===== Agenda-modelo da semana → eventos recorrentes do Calendário =====
-// Só por GESTO (botão): grava blocos semanais com id `agsem-*` (recarregar substitui,
-// remover limpa só eles). O evento guarda o início em `time`; o fim vai no texto.
-// dow: 0=dom … 6=sáb. Âncora = próxima ocorrência do dia da semana (hoje conta).
-const AGENDA_SEMANA = [
-  { dow: [2, 3, 4, 5], t: '06:15', text: 'Acordar e café da manhã', cat: 'pessoal' },
-  { dow: [2, 3, 4, 5], t: '07:10', text: 'Deslocamento para o trabalho', cat: 'outro' },
-  { dow: [2, 3, 4, 5], t: '08:00', text: 'Orizon · bloco 1 (até 12:00)', cat: 'trabalho' },
-  { dow: [2, 3, 4, 5], t: '12:00', text: 'Almoço sem trabalhar', cat: 'pessoal' },
-  { dow: [2, 3, 4, 5], t: '13:00', text: 'Orizon · bloco 2 (até 16:00)', cat: 'trabalho' },
-  { dow: [2, 3, 4, 5], t: '16:00', text: 'Reuniões, e-mails e demandas (até 19:00)', cat: 'trabalho' },
-  { dow: [2, 3, 4, 5], t: '19:00', text: 'Deslocamento para casa', cat: 'outro' },
-  { dow: [2, 3, 4, 5], t: '19:45', text: 'Jantar', cat: 'pessoal' },
-  { dow: [2, 3, 4], t: '23:00', text: 'Dormir', cat: 'pessoal' },
-  { dow: [1], t: '06:00', text: 'Acordar (jejum conforme a clínica)', cat: 'saude' },
-  { dow: [1], t: '07:00', text: 'Spravato (até 09:00)', cat: 'saude' },
-  { dow: [1], t: '09:00', text: 'Repouso pós-aplicação, sem trabalhar (até 11:30)', cat: 'saude' },
-  { dow: [1], t: '11:30', text: 'Almoço', cat: 'pessoal' },
-  { dow: [1], t: '12:15', text: 'Deslocamento para o trabalho', cat: 'outro' },
-  { dow: [1], t: '13:00', text: 'Orizon leve (até 16:00)', cat: 'trabalho' },
-  { dow: [1], t: '16:00', text: 'Reuniões, e-mails e demandas (até 19:00)', cat: 'trabalho' },
-  { dow: [1], t: '19:00', text: 'Deslocamento para casa', cat: 'outro' },
-  { dow: [1], t: '19:45', text: 'Jantar leve', cat: 'pessoal' },
-  { dow: [1], t: '23:00', text: 'Dormir', cat: 'pessoal' },
-  { dow: [6], t: '09:00', text: 'Reposição Orizon, opcional (até 12:00)', cat: 'trabalho' },
-  { dow: [0], t: '19:00', text: 'Planejar a semana (30 min)', cat: 'trabalho' },
-  { dow: [0], t: '22:30', text: 'Dormir', cat: 'pessoal' },
-];
+// O modelo é DADO da conta (chave `agendaModelo` do doc h2Plan: [{id, text, t, cat, dow}]), nunca
+// constante no código: o repositório e o index.html são públicos. Remover guarda o modelo;
+// Carregar devolve os mesmos blocos (ids `agsem-*`). Só por GESTO (botão).
 const isAgendaEv = (e) => String(e && e.id || '').startsWith('agsem-');
 function agendaSemanaCarregada() {
   const ev = loadEvents();
@@ -7669,25 +7746,29 @@ function stripAgendaSemana(events) {
     if (!events[k].length) delete events[k];
   }
 }
+function agendaModelo() { const m = loadH2().agendaModelo; return Array.isArray(m) ? m.filter((b) => b && b.text && isAgendaEv(b) && b.dow >= 0 && b.dow <= 6) : []; }
 function aplicarAgendaSemana() {
   const events = loadEvents();
   const snap = JSON.stringify(events);
   stripAgendaSemana(events);
   const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
-  let n = 0;
-  AGENDA_SEMANA.forEach((b, i) => b.dow.forEach((dow) => {
+  const M = agendaModelo();
+  M.forEach((b) => {
     const d = new Date(hoje);
-    d.setDate(d.getDate() + ((dow - d.getDay() + 7) % 7));
-    const key = dateKey(d);
-    (events[key] = events[key] || []).push({ id: `agsem-${i}-${dow}`, text: b.text, time: b.t, cat: b.cat, recur: 'weekly', done: false });
-    n++;
-  }));
+    d.setDate(d.getDate() + ((b.dow - d.getDay() + 7) % 7));
+    const key = dateKey(d), rec = { id: b.id, text: b.text, recur: 'weekly', done: false };
+    if (b.t) rec.time = b.t;
+    if (b.cat) rec.cat = b.cat;
+    (events[key] = events[key] || []).push(rec);
+  });
   saveEvents(events);
-  return { n, snap };
+  return { n: M.length, snap };
 }
 function removerAgendaSemana() {
-  const events = loadEvents();
+  const events = loadEvents(), M = [];
   const snap = JSON.stringify(events);
+  for (const k in events) for (const e of events[k] || []) if (isAgendaEv(e)) M.push({ id: e.id, text: e.text, t: e.time || '', cat: e.cat || '', dow: new Date(k + 'T00:00:00').getDay() });
+  if (M.length) { const D = loadH2(); D.agendaModelo = M; saveH2(D); }
   stripAgendaSemana(events);
   saveEvents(events);
   return snap;
@@ -7703,14 +7784,13 @@ function updateAgendaBox() {
   const load = $('#calAgendaLoad'), del = $('#calAgendaDel');
   if (!load || !del) return;
   const on = agendaSemanaCarregada();
-  load.textContent = on ? 'Recarregar agenda-modelo da semana' : 'Carregar agenda-modelo da semana';
+  load.style.display = !on && agendaModelo().length ? '' : 'none';
   del.style.display = on ? '' : 'none';
 }
 (() => {
   const load = document.getElementById('calAgendaLoad'), del = document.getElementById('calAgendaDel');
   if (!load || !del) return;
   load.addEventListener('click', () => {
-    if (agendaSemanaCarregada() && !confirm('Substituir os blocos da agenda-modelo já carregados?')) return;
     const { n, snap } = aplicarAgendaSemana();
     renderCalendar();
     showUndoToast(`agenda carregada · ${n} blocos semanais`, () => desfazAgendaSemana(snap));
@@ -7744,7 +7824,8 @@ function renderCalWeek() {
     const weekdayAbbr = d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''); // "seg" (CSS deixa maiúsculo)
     const isWeekend = (d.getDay() === 0 || d.getDay() === 6);
     const hol = holidayFor(key);
-    const isEmpty = dayEvents.length === 0 && dayPlan.length === 0 && !hol;
+    const holTxt = isFolgaDay(key) ? 'folga' : hol ? escapeHtml(hol.name) : '';
+    const isEmpty = dayEvents.length === 0 && dayPlan.length === 0 && !holTxt;
 
     const summaryParts = [];
     if (focusMs > 0) summaryParts.push(`<span><i class="focus"></i>${formatDuration(focusMs)}</span>`);
@@ -7761,9 +7842,9 @@ function renderCalWeek() {
     const planHtml = dayPlan.map(p =>
       `<div class="cal-week-plan${p.done ? ' done' : ''}">${escapeHtml(p.text)} <span class="ev-recur-note">plano · sem. ${p.n}</span></div>`).join('');
 
-    const holHtml = hol ? `<div class="cal-week-holiday">${escapeHtml(hol.name)}</div>` : '';
+    const holHtml = holTxt ? `<div class="cal-week-holiday">${holTxt}</div>` : '';
     return `
-      <div class="cal-week-day ${key === todayKey ? 'today' : ''} ${isWeekend ? 'weekend' : ''} ${isEmpty ? 'empty' : ''} ${hol ? 'holiday' : ''}" data-key="${key}">
+      <div class="cal-week-day ${key === todayKey ? 'today' : ''} ${isWeekend ? 'weekend' : ''} ${isEmpty ? 'empty' : ''} ${holTxt ? 'holiday' : ''}" data-key="${key}">
         <div class="cal-week-date">
           <span class="cal-week-weekday">${weekdayAbbr}</span>
           <span class="cal-week-daynum">${dayNum}</span>
@@ -8293,6 +8374,7 @@ function renderEarnTracker() {
   const D0 = loadH2();
   const list = (Array.isArray(D0.earnTracker) ? D0.earnTracker : []).slice()
     .sort((a, b) => String(a.dt || '').localeCompare(String(b.dt || '')) || String(a.tk).localeCompare(String(b.tk)));
+  c.style.display = (h2IsOwner() || list.length) ? '' : 'none'; // convidado sem release: cartão fora
   const todayK = dateKey(new Date());
   const rows = list.map(r => {
     let st = '', cls = '';
@@ -8375,7 +8457,7 @@ function renderEarnTracker() {
     });
     D.earnTracker = arr;
     D['earnld_' + season] = Array.from(new Set([...(Array.isArray(D['earnld_' + season]) ? D['earnld_' + season] : []), ...Object.keys(H2_EARN_DATES[season] || {})]));
-    saveH2(D); renderEarnTracker();
+    saveH2(D); renderEarnTracker(); renderSetupCard();
   });
   c.querySelectorAll('[data-earnchk]').forEach(el => el.addEventListener('change', () => {
     const arr = (Array.isArray(loadH2().earnTracker) ? loadH2().earnTracker : []).slice();
@@ -8534,6 +8616,7 @@ function onPlanInput(e) {
   saveWeekPlan(readPlanFromInputs());
   updatePlanWeekTotal();
   renderPlanToday();
+  renderDayPlan(); // META, faixa da semana e cartão de montagem leem a grade
 }
 
 function updatePlanWeekTotal() {
@@ -8547,7 +8630,7 @@ function updatePlanWeekTotal() {
     for (let i = 0; i < 7; i++) total += (arr[i] || 0);
     todayPlan += catTargetH(plan, cat, new Date());
   }
-  el.innerHTML = `<span>Hoje: ${isHolidayOff(new Date()) ? 'feriado' : fmtH(todayPlan) + ' planejado'}</span><span>Semana: <b>${fmtH(total)}</b></span>`;
+  el.innerHTML = `<span>Hoje: ${diaLivre(dateKey(new Date())) || fmtH(todayPlan) + ' planejado'}</span><span>Semana: <b>${fmtH(total)}</b></span>`;
 }
 
 // Card "Hoje": planejado vs realizado (lê do plano salvo + histórico)
@@ -8562,14 +8645,14 @@ function renderPlanToday() {
   // categorias relevantes: com plano hoje OU com tempo feito hoje
   const cats = [];
   const seen = new Set();
-  const hojeD = new Date(), feriadoHoje = isHolidayOff(hojeD);
+  const hojeD = new Date(), livreHoje = diaLivre(dateKey(hojeD));
   for (const cat in plan) if (catTargetH(plan, cat, hojeD) > 0 && !seen.has(cat)) { cats.push(cat); seen.add(cat); }
   for (const cat in doneMs) if ((doneMs[cat] || 0) > 0 && !seen.has(cat)) { cats.push(cat); seen.add(cat); }
 
   if (cats.length === 0) {
     card.innerHTML = `
-      <div class="plan-today-head"><div class="plan-today-day">Hoje <small>· ${dayName}${feriadoHoje ? ' · feriado' : ''}</small></div></div>
-      <div class="plan-today-empty">${feriadoHoje ? 'Feriado: hoje não tem meta.' : 'Sem plano para hoje ainda. Defina suas horas-alvo na grade abaixo.'}</div>`;
+      <div class="plan-today-head"><div class="plan-today-day">Hoje <small>· ${dayName}${livreHoje ? ' · ' + livreHoje : ''}</small></div></div>
+      <div class="plan-today-empty">${livreHoje ? (livreHoje === 'folga' ? 'Folga' : 'Feriado') + ': hoje não tem meta.' : Object.values(plan).some(a => (a || []).some(v => v > 0)) ? 'Sem horas-alvo para hoje na sua grade.' : 'Sem horas-alvo ainda. Preencha a grade abaixo: ela define a meta do dia e a barra do timer.'}</div>`;
     return;
   }
 
@@ -8607,7 +8690,7 @@ function renderPlanToday() {
 
   card.innerHTML = `
     <div class="plan-today-head">
-      <div class="plan-today-day">Hoje <small>· ${dayName}${feriadoHoje ? ' · feriado' : ''}</small></div>
+      <div class="plan-today-day">Hoje <small>· ${dayName}${livreHoje ? ' · ' + livreHoje : ''}</small></div>
       <div class="plan-today-pct">${Math.round(pct)}%</div>
     </div>
     <div class="plan-today-big">${formatDuration(doneMsTotal)}${hasPlan ? ` <span class="of">/ ${formatDuration(plannedMs)}</span>` : ''}</div>
@@ -8683,9 +8766,7 @@ function looseTaskText(t) {
 
 // ===== Índice de execução (0–100): horas entregues vs alvo + itens do dia =====
 function execHoursScore(key) {
-  let hol = null;
-  try { hol = holidayFor(key); } catch {}
-  if (hol && !hol.b3) return null; // feriado nacional: sem alvo de horas
+  if (diaLivre(key)) return null; // feriado nacional ou folga marcada: sem alvo de horas
   const plan = loadWeekPlan();
   const idx = planWeekdayIndex(new Date(key + 'T00:00:00'));
   const day = loadHistory()[key] || {};
@@ -8788,7 +8869,44 @@ function h2DayPlanEntries(opts) {
   out.late = latePrev.concat(out.late);
   return out;
 }
+// "Montar o semestre": de 14 dias antes do início do plano até o fim da semana 2, lista só o que
+// FALTA. Tudo derivado; a única escrita é a preferência local do "dispensar" (no clique).
+function renderSetupCard() {
+  const c = $('#setupCard');
+  if (!c) return;
+  const x1 = H2_WEEKPLAN[0], hoje = dateKey(new Date()), sem = h2Sem();
+  let off = '';
+  try { off = localStorage.getItem('timerSetupOff') || ''; } catch {}
+  let html = '';
+  if (x1 && off !== sem.id && hoje >= h2AddDays(x1.s, -14) && hoje <= h2AddDays(x1.s, 13)) {
+    const antes = hoje < x1.s, dono = h2IsOwner(), D = loadH2(), falta = [], vaz = d2BlankWeek();
+    if (!Object.values(loadWeekPlan()).some(a => (a || []).some(v => v > 0))) falta.push(['grade', 'Definir as horas-alvo da semana']);
+    if (antes && vaz) falta.push(['semana', `Escrever a semana ${vaz.n} (${d2Dm(vaz.s)} a ${d2Dm(vaz.e)})`]);
+    if (dono && !h2CustomObjs(D).length) falta.push(['okrs', 'Criar os objetivos do semestre']);
+    const ql = h2SeasonNow();
+    if (dono && H2_EARN_DATES[ql] && !(D.earnTracker || []).length && !D['earnld_' + ql]) falta.push(['datas', `Carregar as datas de balanços do ${ql}`]);
+    if (antes || falta.length) html = `<div class="d2-stack">
+      <div class="dp-head"><div class="d2-dp-headl"><div class="d2-day-name">${escapeHtml(sem.label)} ${antes ? 'começa em ' + d2Dm(x1.s) : '· semana ' + (hoje <= h2AddDays(x1.s, 6) ? 1 : 2) + ' de ' + H2_WEEKPLAN.length}</div><div class="dp-title">Montar o semestre</div></div><button type="button" class="d2-more" data-setup="off">dispensar</button></div>
+      ${falta.length ? `<div class="d2-blocks">${falta.map(([k, t]) => `<button type="button" class="d2-block" data-setup="${k}"><span class="d2-dot" aria-hidden="true"></span><span class="d2-block-txt">${escapeHtml(t)}</span><span class="d2-block-est" aria-hidden="true">›</span></button>`).join('')}</div>` : ''}
+      ${antes && !vaz ? d2WeekStripHtml(x1.n) : ''}
+    </div>`;
+  }
+  if (c._html === html) return;
+  c._html = html; c.innerHTML = html; c.style.display = html ? '' : 'none';
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target && ev.target.closest ? ev.target.closest('#setupCard [data-setup], #setupCard [data-d2week]') : null;
+  if (!b) return;
+  const k = b.dataset.setup || 'semana';
+  const rola = (el) => { if (el) window.scrollTo({ top: Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY) - 12 - tabsStickyH()), behavior: rolagem() }); };
+  if (k === 'off') { try { localStorage.setItem('timerSetupOff', h2Sem().id); } catch {} renderSetupCard(); }
+  else if (k === 'grade') rola(document.querySelector('.plan-grid-card'));
+  else if (k === 'semana') d2OpenWeekPlan(H2_WEEKPLAN[0].n);
+  else if (k === 'datas') rola($('#earnTrackerCard'));
+  else if (k === 'okrs') { h2Active = 'okrs'; try { localStorage.setItem('timerH2Tab', 'okrs'); } catch {} document.querySelector('.tab[data-panel="semestre"]').click(); window.scrollTo(0, 0); }
+});
 function renderDayPlan() {
+  try { renderSetupCard(); } catch {}
   const c = $('#dayPlanCard');
   if (!c) return;
   if (typeof renderTagPick === 'function') renderTagPick();
@@ -8799,6 +8917,7 @@ function renderDayPlan() {
   // com a linha mono "real de ~estimado", "Iniciar próximo bloco" e a faixa da semana no rodapé.
   // As ações de cada linha ([data-dpact]) e os atributos data-dpslug / data-dpn são os de sempre.
   const M = d2DpModel(E);
+  const vaz = d2BlankWeek();
   const late = E.late || [];
   // Atrasados vêm antes de Hoje (como no desenho), mas a lista não pode enterrar o dia: com mais
   // de D2_LATE_MAX + 1 atrasados, aparecem os D2_LATE_MAX mais antigos e o resto fica atrás de
@@ -8830,7 +8949,7 @@ function renderDayPlan() {
     const nums = partes.filter(Boolean).join('&nbsp;· '); // o ponto fica preso ao pedaço anterior: a quebra de linha nunca começa com ele
     const mover = where === 'today'
       ? '<button type="button" class="dp-toweek" data-dpact="unday" title="Tirar do dia — volta pro dia padrão da semana (sexta)"><span class="d2-pill">tirar</span></button>'
-      : (outra ? '' : '<button type="button" class="dp-toweek" data-dpact="today" title="Trazer esta entrada pra hoje"><span class="d2-pill">→ hoje</span></button>');
+      : (outra ? '<button type="button" class="dp-toweek" data-dpact="week" title="Mover para a semana atual do plano"><span class="d2-pill">→ esta semana</span></button>' : '<button type="button" class="dp-toweek" data-dpact="today" title="Trazer esta entrada pra hoje"><span class="d2-pill">→ hoje</span></button>');
     return `
     <div class="dp-task${e.done ? ' done' : ''}" data-dpslug="${e.slug}" data-dpn="${nRow}">
       <button type="button" class="dp-check" data-dpact="toggle" aria-pressed="${e.done ? 'true' : 'false'}" aria-label="Concluir: ${txt}"><span class="d2-box" aria-hidden="true">${e.done ? CHECK : ''}</span></button>
@@ -8868,7 +8987,9 @@ function renderDayPlan() {
     </section>` : ''}
     <section class="d2-dp-sec" data-d2sec="today">
       ${secHead('Hoje', E.today)}
-      ${E.today.length ? `<div class="dp-list">${E.today.map(e => row(e, 'today')).join('')}</div>` : `<div class="dp-empty">Nada puxado pra hoje ainda.${E.pool.length ? ' Traga da lista "Sem dia nesta semana" abaixo ou arraste no calendário.' : ''}</div>`}
+      ${E.today.length ? `<div class="dp-list">${E.today.map(e => row(e, 'today')).join('')}</div>` : (vaz
+        ? `<div class="dp-empty">A semana ${vaz.n} (${d2Dm(vaz.s)} a ${d2Dm(vaz.e)}) ainda não tem plano. Escreva as entregas, uma por linha (termine com ~3h para estimar): elas aparecem aqui e viram os blocos do timer.</div><button type="button" class="d2-cta" data-d2write="${vaz.n}">Escrever a semana ${vaz.n}</button>`
+        : `<div class="dp-empty">Nada marcado para hoje.${E.pool.some(e => !e.done) ? ' Toque em "→ hoje" num bloco de "Sem dia nesta semana", logo abaixo.' : (E.ahead.length ? ' Os blocos abertos desta semana estão marcados para outros dias.' : '')}</div>`)}
     </section>
     ${proximo ? `<button type="button" class="d2-cta" id="d2DpGo" data-d2go="1" title="${escapeHtml(M.of(proximo).txt)}"${state.running ? ' hidden' : ''}>Iniciar próximo bloco</button>` : ''}
     ${E.pool.length ? `<section class="d2-dp-sec" data-d2sec="pool">
@@ -8910,6 +9031,16 @@ function renderDayPlan() {
       const tb = document.querySelector('.tab[data-panel="timer"]');
       if (tb) tb.click();
       startBtn.click();
+      return;
+    }
+    // "→ esta semana": h2MoveTopic/h2MoveItem fazem a PRÓPRIA escrita — sai antes do saveH2(D) lá de baixo
+    if (act === 'week') {
+      const nO = Number(btn.closest('[data-dpslug]').dataset.dpn);
+      const e = late.find(x => x.slug === slug && Number(x.n) === nO);
+      if (e) { if (slug[0] === 'i') h2MoveItem(slug.slice(1), nO, E.n); else h2MoveTopic(nO, e.text, E.n); }
+      renderDayPlan();
+      if (typeof refreshWeekPlanSafe === 'function') refreshWeekPlanSafe();
+      if (typeof renderTasks === 'function' && !(typeof isEditingField === 'function' && isEditingField())) renderTasks();
       return;
     }
     const D = loadH2();
@@ -8997,7 +9128,7 @@ function d2WeekStripHtml(n) {
   const num = `feito ${d2Hm(ms)}` + (metaMs > 0 ? ` de ${d2HmShort(metaMs)}` : '');
   const pct = metaMs > 0 ? Math.round(Math.min(1, ms / metaMs) * 100) : 0;
   return `<button type="button" class="d2-week" data-d2week="${x.n}" title="Abrir o plano semanal">`
-    + `<span class="d2-split"><span class="d2-day-name">Semana ${x.n} · ${datas}</span><span class="d2-num">${num}</span></span>`
+    + `<span class="d2-split"><span class="d2-day-name">Semana ${x.n} · ${datas} ›</span><span class="d2-num">${num}</span></span>`
     + (metaMs > 0 ? `<span class="d2-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : '')
     + '</button>';
 }
@@ -9220,6 +9351,10 @@ function d2RenderIdle(opts) {
     if (longa) html += `<button type="button" class="d2-more" data-d2more="1" aria-expanded="${open ? 'true' : 'false'}">${open ? 'Mostrar menos' : 'Mostrar mais ' + (O.length - shown.length)}</button>`;
     listHtml = html;
   }
+  if (!O.length) {
+    const bw = d2BlankWeek();
+    if (bw) listHtml = `<div class="d2-split"><span class="d2-blocks-title">Blocos da semana</span><span class="d2-num">nenhum ainda</span></div><div class="d2-dp-hint" style="margin-top:0">A semana ${bw.n} (${d2Dm(bw.s)} a ${d2Dm(bw.e)}) ainda não tem entregas. Com elas escritas, cada sessão sai etiquetada e o app mede o tempo real de cada uma.</div><button type="button" class="d2-more" data-d2write="${bw.n}">Escrever a semana ${bw.n}</button>`;
+  }
   put(listEl, listHtml);
   // Âncora da semana (o app não tem "entrega do dia"): texto sem a estimativa; sem âncora, nada
   put(ancEl, M.anchor ? `<div class="d2-eyebrow">Âncora da semana${M.anchor.done ? ' · feita' : ''}</div><div class="d2-quote-txt">${escapeHtml(M.anchor.txt)}</div>` : '');
@@ -9234,6 +9369,12 @@ function d2RenderIdle(opts) {
 document.addEventListener('click', (ev) => {
   const tg = ev.target && ev.target.closest ? ev.target : null;
   if (!tg) return;
+  const wr = tg.closest('[data-d2write]');
+  if (wr) {
+    if (!h2IsOwner()) { const tp = document.querySelector('.tab[data-panel="plano"]'); if (tp && !tp.classList.contains('active')) tp.click(); }
+    d2OpenWeekPlan(Number(wr.dataset.d2write));
+    return;
+  }
   const more = tg.closest('#d2Blocks [data-d2more]');
   if (more) {
     const tinhaFocoM = document.activeElement === more;
@@ -9490,7 +9631,7 @@ function renderTasks() {
     <div class="h2-note" id="taskAddMsg" style="display:none;margin-top:6px"></div>
     <div class="tasks-sec tasks-sec-gap">
       <div class="tasks-sec-title">${secTitle}${wkItems.length ? ` <span class="tasks-count">${doneWk}/${wkItems.length}</span>` : ''}${secHint ? `<span class="bk-hint">${secHint}</span>` : ''}</div>
-      <div class="dp-list">${wkItems.length ? wkRows : `<div class="dp-empty">${curWk ? 'Nenhuma tarefa avulsa nesta semana. Adicione acima.' : 'Fora da janela do plano — adicione com o nº da semana.'}</div>`}</div>
+      <div class="dp-list">${wkItems.length ? wkRows : `<div class="dp-empty">${curWk ? 'Nenhuma tarefa avulsa na semana ' + curWk.n + '. Adicione acima.' : 'Fora da janela do plano — adicione com o nº da semana.'}</div>`}</div>
     </div>${looseHtml}`;
 
   // Entrada única: com nº entra direto na semana; sem nº o Claude sugere (POST /api/suggest-week)
@@ -9509,6 +9650,14 @@ function renderTasks() {
       refreshWeekPlanSafe();
       setMsg('Adicionada à semana ' + wk + '.');
       const i = $('#tasksCard #taskInput'); if (i) i.focus();
+      return;
+    }
+    const cw = h2CurrentWeek(), Dv = loadH2();
+    if (cw && !H2_WEEKPLAN.some(w => w.n >= cw.n && h2WkTopics(Dv['wkw_' + w.n] != null ? Dv['wkw_' + w.n] : w.w).length)) {
+      h2AddWeekItem(text, cw.n); // plano sem nenhum tópico: a IA não teria como distinguir as semanas
+      renderTasks(); refreshWeekPlanSafe();
+      setMsg('Entrou na semana ' + cw.n + ' (o plano ainda está em branco). Para outra semana, use o campo nº.');
+      const i0 = $('#tasksCard #taskInput'); if (i0) i0.focus();
       return;
     }
     if (taskAddBusy) return; // já tem sugestão em voo (Enter repetido não duplica)
@@ -10444,6 +10593,8 @@ function h2PlanLoadSumHtml(rows, fac, ritmo) {
     c2 = aperta ? ' over' : '';
     t2 = aperta ? `Não cabe: ${semRest === 1 ? 'resta 1 semana' : 'restam ' + semRest + ' semanas'} no plano` : 'Média das suas últimas semanas fechadas com registro';
   }
+  const semEst = new Set(rows.filter(r => r.est > 0).map(r => r.n)).size; // semanas com alguma estimativa
+  const parcial = aberto && semEst < H2_WEEKPLAN.length / 2;
   const resta = semRest === 0 ? 'plano encerrado' : (semRest === 1 ? 'resta 1 semana' : `restam ${semRest} semanas`);
   const linha = (k, cls, rot, entre, val, vc, tip) => `<div class="d2-split" data-d2sum="${k}"${tip ? ` title="${tip}"` : ''}><span class="d2-sum-l${cls}">${rot}${entre ? ` <span>(${entre} por semana)</span>` : ''}</span><span class="d2-num${vc}">${val}</span></div>`;
   const fx = fac ? fac.f.toFixed(1).replace('.', ',') : '';
@@ -10457,7 +10608,7 @@ function h2PlanLoadSumHtml(rows, fac, ritmo) {
     + (ritmo ? '<span><i aria-hidden="true"></i>até o ritmo medido</span><span><i class="warn" aria-hidden="true"></i>acima do ritmo</span>' : '<span><i aria-hidden="true"></i>estimado da semana</span>')
     + (G.weekH > 0 ? '<span><i class="mark" aria-hidden="true"></i>meta da semana</span>' : '')
     + '</div>'
-    + `<div class="h2-note">${fac ? `O que falta e as barras já estão no seu fator ${fx}× (real ÷ estimado, medido em ${fac.n} tópicos).` : 'O fator pessoal (real ÷ estimado) aparece depois de 3 tópicos concluídos com sessão etiquetada.'}</div>`
+    + `<div class="h2-note">${fac ? `O que falta e as barras já estão no seu fator ${fx}× (real ÷ estimado, medido em ${fac.n} tópicos).` : 'O fator pessoal (real ÷ estimado) aparece depois de 3 tópicos concluídos com sessão etiquetada.'}${parcial ? ` As contas valem só para o que já está estimado: ${semEst} de ${H2_WEEKPLAN.length} semanas.` : ''}</div>`
     + '</div>';
 }
 // Linha mono do "Plano de hoje": "0h36 de ~2h" (real de ~estimado). r = linha já calculada pelo
@@ -10531,7 +10682,8 @@ function h2MoveTopic(n1, text, n2) {
   tp1.splice(i, 1);
   D['wkw_' + n1] = tp1.join('\n');
   const tp2 = h2WkTopics(D['wkw_' + n2] != null ? D['wkw_' + n2] : seedW(n2));
-  tp2.push(t);
+  const k2 = h2TopicKey(n2, t);
+  if (!tp2.some(o => h2TopicKey(n2, o) === k2)) tp2.push(t); // já está lá (recorrente): não duplica
   D['wkw_' + n2] = tp2.join('\n');
   const a1 = String(D['wkanchor_' + n1] || '');
   if (a1 && h2TopicSplit(a1).txt === h2TopicSplit(t).txt) {
@@ -10539,7 +10691,7 @@ function h2MoveTopic(n1, text, n2) {
     if (!h2AnchorOf(n2, D)) D['wkanchor_' + n2] = t;
   }
   const k1 = h2TopicKey(n1, t);
-  if (D[k1]) D[h2TopicKey(n2, t)] = true;
+  if (D[k1]) D[k2] = true;
   if (!tp1.some(o => h2TopicKey(n1, o) === k1)) delete D[k1];
   saveH2(D);
   return true;
@@ -10610,6 +10762,8 @@ function h2MoveItem(id, n1, n2) {
 // Edição no lugar (texto do tópico, feito do tópico, feito da semana) não re-renderiza a
 // seção: a linha de carga e o resumo são refeitos aqui, só leitura.
 function h2RefreshLoad(c) {
+  const pp = document.getElementById('plano-panel');
+  if (pp && pp.classList.contains('active')) renderDayPlan(); // convidado: plano semanal e Plano de hoje na mesma aba
   let rows, fac, rit;
   try { rows = h2EstRows(); fac = h2EstFactor(rows); rit = h2Ritmo(); } catch { return; }
   c.querySelectorAll('[data-wkload]').forEach(el => { const x = H2_WEEKPLAN.find(w => String(w.n) === el.dataset.wkload); if (x) el.innerHTML = h2WeekLoadHtml(x, rows, fac, rit); });
@@ -11547,37 +11701,39 @@ function h2SecOkrs(D) {
     }).join('');
     const isCustom = !seedObjIds.includes(oid);
     const objTitle = D['obj_' + oid] != null ? D['obj_' + oid] : (H2_OBJ_DEFS[oid] || '');
-    const inner = krs || (H2_OBJ_QUAL[oid] ? `<div class="h2-kr"><div class="h2-note" style="font-style:italic;line-height:1.55">${escapeHtml(H2_OBJ_QUAL[oid])}</div></div>` : '');
+    const inner = krs || (!H2_OBJ_QUAL[oid] ? '<div class="h2-kr"><div class="h2-note">Sem KRs ainda. Com Baseline, Meta e Atual preenchidos, o score aparece.</div></div>' : `<div class="h2-kr"><div class="h2-note" style="font-style:italic;line-height:1.55">${escapeHtml(H2_OBJ_QUAL[oid])}</div></div>`);
     return `<div class="h2-obj">
       <div class="h2-obj-head"><span class="h2-obj-id">${oid}</span><input class="h2-obj-title" data-h2key="obj_${oid}" value="${escapeHtml(String(objTitle))}" placeholder="Descreva o objetivo (resultado / lag)…">${isCustom ? `<button type="button" class="h2-objdel" data-h2delobj="${oid}" aria-label="Excluir objetivo">×</button>` : ''}</div>
       ${inner}
       <div class="h2-obj-foot"><button type="button" class="h2-add-btn" data-h2addkr="${oid}">+ Adicionar KR</button></div>
     </div>`;
   }).join('');
-  const opA = h2Agg(D, h2OpCodes(D)), alA = h2Agg(D, h2AlCodes(D));
+  const opC = h2OpCodes(D), alC = h2AlCodes(D);
+  const opA = h2Agg(D, opC), alA = h2Agg(D, alC);
   const opList = h2OpCodes(D).map((c, i) => i ? c.replace('KR', '') : c).join(' · ') || '—';
   const alList = h2AlCodes(D).map((c, i) => i ? c.replace('KR', '') : c).join(' · ') || '—';
   const ns = D['northstar'] != null ? D['northstar'] : ''; // sem frase-seed: a de 2026 saiu na limpeza
   return `<div class="h2-sec">
     <div class="h2-eyebrow">01 · objetivos & key results</div>
-    <h1 class="h2-h1">OKRs</h1>
+    <h1 class="h2-h1">OKRs · ${escapeHtml(h2Sem().label)}</h1>
     <p class="h2-lead">O score é <b style="color:var(--text-muted)">output</b>: calculado de onde o Atual está no caminho Baseline → Meta (0,7–1,0 = sucesso). Você só atualiza o Atual. <b style="color:var(--text-muted)">Regra do 1,5×:</b> multiplique toda estimativa de tempo por 1,5 antes de comprometer prazo (corrige o otimismo sistemático).</p>
     <div class="h2-card" style="box-shadow:inset 3px 0 0 var(--accent)">
       <div class="h2-eyebrow" style="color:var(--accent)">North Star do semestre</div>
       <textarea class="h2-ta" data-h2key="northstar" style="border:none;background:transparent;font-family:var(--h2-serif);font-size:18px;font-weight:500;line-height:1.4;min-height:52px;padding:8px 0 0" placeholder="Sua frase de direção…">${escapeHtml(String(ns))}</textarea>
     </div>
+    ${objIds.length ? '' : `<div class="h2-card"><div class="h2-eyebrow">Objetivos de ${escapeHtml(h2Sem().label)}</div><div class="h2-note" style="margin:10px 0 14px">Nenhum objetivo ainda. Crie de 2 a 4; em cada um, os KRs com Baseline e Meta. Durante o semestre você só atualiza o Atual: o score sai sozinho.</div><button type="button" class="d2-cta" id="h2AddObj">Criar o primeiro objetivo</button></div>`}
     <div class="h2-card">
       <div class="h2-eyebrow">Aprovação do PM</div>
       <label style="display:flex;gap:9px;margin-top:10px;cursor:pointer;font-size:12.5px;line-height:1.42;color:var(--text)"><input type="checkbox" class="h2-check" data-h2check="pm_check"${D['pm_check'] ? ' checked' : ''}><span>Plano validado numa conversa explícita com o PM (alinhamento macro do fundo).</span></label>
       <div style="display:flex;align-items:center;gap:9px;margin-top:12px;font-size:12px;color:var(--text-muted)">Data <input class="h2-atual" data-h2key="pm_date" style="width:110px" value="${escapeHtml(D['pm_date'] || '')}" placeholder="__/__/__"></div>
     </div>
     ${groups}
-    <button type="button" class="h2-add-btn h2-add-obj" id="h2AddObj">+ Adicionar objetivo</button>
-    <div class="h2-scoregrid">
-      <div class="h2-card"><div class="h2-eyebrow">Score — operacionais</div><div class="h2-note" style="margin-top:4px">${opList} — pass/fail</div><div style="display:flex;align-items:baseline;gap:10px;margin-top:10px"><span class="h2-big" id="h2OpA" style="color:${opA.tok.c}">${opA.text}</span><span class="h2-note" id="h2OpAf">${opA.filled}</span></div></div>
-      <div class="h2-card"><div class="h2-eyebrow">Score — alpha</div><div class="h2-note" style="margin-top:4px">${alList} — reflexão qualitativa</div><div style="display:flex;align-items:baseline;gap:10px;margin-top:10px"><span class="h2-big" id="h2AlA" style="color:${alA.tok.c}">${alA.text}</span><span class="h2-note" id="h2AlAf">${alA.filled}</span></div></div>
+    ${objIds.length ? '<button type="button" class="h2-add-btn h2-add-obj" id="h2AddObj">+ Adicionar objetivo</button>' : ''}
+    ${opC.length + alC.length ? `<div class="h2-scoregrid">
+      ${opC.length ? `<div class="h2-card"><div class="h2-eyebrow">Score — operacionais</div><div class="h2-note" style="margin-top:4px">${opList} — pass/fail</div><div style="display:flex;align-items:baseline;gap:10px;margin-top:10px"><span class="h2-big" id="h2OpA" style="color:${opA.tok.c}">${opA.text}</span><span class="h2-note" id="h2OpAf">${opA.filled}</span></div></div>` : ''}
+      ${alC.length ? `<div class="h2-card"><div class="h2-eyebrow">Score — alpha</div><div class="h2-note" style="margin-top:4px">${alList} — reflexão qualitativa</div><div style="display:flex;align-items:baseline;gap:10px;margin-top:10px"><span class="h2-big" id="h2AlA" style="color:${alA.tok.c}">${alA.text}</span><span class="h2-note" id="h2AlAf">${alA.filled}</span></div></div>` : ''}
     </div>
-    <div class="h2-note" style="margin-top:12px;padding:11px 14px;background:var(--card-elev);border:1px solid var(--border);border-radius:10px"><b style="color:var(--text)">Regra:</b> o score sai do Atual (entre Baseline e Meta) — atualize o Atual, não o score. Operacional só conta como entregue em 1,0 (pass/fail); alpha admite leitura parcial.</div>
+    <div class="h2-note" style="margin-top:12px;padding:11px 14px;background:var(--card-elev);border:1px solid var(--border);border-radius:10px"><b style="color:var(--text)">Regra:</b> o score sai do Atual (entre Baseline e Meta) — atualize o Atual, não o score. Operacional só conta como entregue em 1,0 (pass/fail); alpha admite leitura parcial.</div>` : ''}
   </div>`;
 }
 function h2UpdateOkrAgg() {
@@ -11832,7 +11988,7 @@ function h2SecCobertura(D) {
   return `<div class="h2-sec${h2CovView === 'table' ? ' h2-wide' : ''}">
     <div class="h2-eyebrow">02 · universo de cobertura</div>
     <h1 class="h2-h1">Cobertura — Utilities & Infra</h1>
-    <p class="h2-lead">Tier = prioridade do mês corrente (<b style="color:var(--text-muted)">${mes}</b>, puxado da "Evolução de tiers"). Marque <b style="color:var(--text-muted)">${q1}/${q2}</b> conforme concluir cada modelo — o Scorecard acompanha a temporada em curso. Status e tese são editáveis. <span style="color:var(--warn)">★</span> = do-zero prioritário.</p>
+    <p class="h2-lead">Tier = prioridade do mês corrente (<b style="color:var(--text-muted)">${mes}</b>, puxado da "Evolução de tiers"). Marque <b style="color:var(--text-muted)">${q1}/${q2}</b> conforme concluir cada modelo — o Scorecard acompanha a temporada em curso. Status e tese são editáveis.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
       <span class="h2-badge" style="${h2Badge(h2TierTok(1))}">${t1.length} Tier 1</span>
       <span class="h2-badge" style="${h2Badge(h2TierTok(2))}">${t2.length} Tier 2</span>
@@ -11881,7 +12037,9 @@ function h2SecScorecard(D) {
     <label class="h2-flabel" style="color:var(--success)">Continuar</label><textarea class="h2-ta" data-h2key="kpc_${m.id}_c" placeholder="…" style="min-height:36px">${escapeHtml(D['kpc_' + m.id + '_c'] || '')}</textarea>
   </div>`).join('');
   const sc = h2ScCov(D);
-  const covRows = sc.rows.map(r => `<tr><td><span class="h2-badge" style="${h2Badge(h2TierTok(r.t))}">Tier ${r.t}</span></td><td class="mono" style="text-align:center">${r.upd}</td><td class="mono" style="text-align:center">${r.total}</td><td class="mono" style="text-align:right;color:${r.pct >= 67 ? 'var(--success)' : r.pct >= 34 ? 'var(--warn)' : 'var(--danger)'}">${r.pct}%</td></tr>`).join('');
+  const dts = Object.values(H2_EARN_DATES[sc.q] || {}).map(d => h2EarnDateKey(sc.q, d)).filter(Boolean).sort();
+  const covPre = dts.length > 0 && dateKey(new Date()) < dts[0] && !sc.total.upd; // temporada ainda não começou
+  const covRows = sc.rows.map(r => `<tr><td><span class="h2-badge" style="${h2Badge(h2TierTok(r.t))}">Tier ${r.t}</span></td><td class="mono" style="text-align:center">${r.upd}</td><td class="mono" style="text-align:center">${r.total}</td><td class="mono" style="text-align:right;color:${covPre ? 'var(--text-muted)' : r.pct >= 67 ? 'var(--success)' : r.pct >= 34 ? 'var(--warn)' : 'var(--danger)'}">${r.pct}%</td></tr>`).join('');
   const covTotal = `<tr><td style="font-weight:600">Total</td><td class="mono" style="text-align:center">${sc.total.upd}</td><td class="mono" style="text-align:center">${sc.total.total}</td><td class="mono" style="text-align:right;font-weight:600">${sc.total.pct}%</td></tr>`;
   // Meta mensal de pares é do DONO (editável): a meta fixa de 2026 (0/0/9/9/9/9) saiu na limpeza
   const paresRows = h2Months().map(m => `<tr>
@@ -11897,7 +12055,7 @@ function h2SecScorecard(D) {
     <div class="h2-table-wrap"><table class="h2-table" style="min-width:520px"><thead>${scHead}</thead><tbody>${scRows}</tbody></table></div>
     <div class="h2-eyebrow" style="margin:24px 0 0">Regra mensal: kill / pause / continue</div>
     ${kpc}
-    <div class="h2-eyebrow" style="margin:24px 0 0">Cobertura atualizada por tier — temporada ${sc.q}</div>
+    <div class="h2-eyebrow" style="margin:24px 0 0">Cobertura atualizada por tier — temporada ${sc.q}${covPre ? ' · começa em ' + d2Dm(dts[0]) : ''}</div>
     <div class="h2-table-wrap"><table class="h2-table" style="min-width:360px"><thead><tr><th>Tier</th><th style="text-align:center">Atualiz.</th><th style="text-align:center">Total</th><th style="text-align:right">%</th></tr></thead><tbody>${covRows}${covTotal}</tbody></table></div>
     <div class="h2-eyebrow" style="margin:24px 0 0">Pares long/short — <span id="h2ParesTot" style="color:var(--accent)">${h2ParesTotal(D)}</span> montados no semestre</div>
     <div class="h2-table-wrap"><table class="h2-table" style="min-width:440px"><thead><tr><th>Mês</th><th style="text-align:center">Meta</th><th>Montados</th><th>Comentário</th></tr></thead><tbody>${paresRows}</tbody></table></div>

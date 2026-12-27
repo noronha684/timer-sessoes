@@ -3052,6 +3052,32 @@ window.firebaseConfig = {
   @media (max-width: 520px) {
     .d2-load { width: clamp(64px, calc(100vw - var(--d2-load-off, 248px)), 260px); max-width: 100%; }
   }
+
+  /* ============================================================
+     VERSÃO 2027: um bloco por frente. Vem por último de propósito
+     (vence as camadas de cima); cada bloco só mexe no que é dele.
+     ============================================================ */
+  /* >>> 2027:base */
+  /* Toast escondido sai do Tab e do leitor de tela: só com opacity 0 o "desfazer" antigo
+     continuava focável e desfazia uma coisa de minutos atrás. */
+  #undoToast, #recordToast { visibility: hidden; transition: opacity .25s, transform .25s, visibility 0s linear .25s; }
+  #undoToast.on, #recordToast.on { visibility: visible; transition-delay: 0s; }
+  /* <<< 2027:base */
+
+  /* >>> 2027:estilo */
+  /* <<< 2027:estilo */
+
+  /* >>> 2027:plano */
+  /* <<< 2027:plano */
+
+  /* >>> 2027:interacao */
+  /* <<< 2027:interacao */
+
+  /* >>> 2027:sync */
+  /* <<< 2027:sync */
+
+  /* >>> 2027:novidades */
+  /* <<< 2027:novidades */
 </style>
 </head>
 <body>
@@ -4472,6 +4498,7 @@ function showUndoToast(msg, onUndo) {
   if (!t) {
     t = document.createElement('div');
     t.id = 'undoToast';
+    t.setAttribute('role', 'status');
     document.body.appendChild(t);
   }
   t.innerHTML = '';
@@ -4484,12 +4511,12 @@ function showUndoToast(msg, onUndo) {
   t.classList.add('on');
   clearTimeout(showUndoToast._t);
   const hide = () => t.classList.remove('on');
-  btn.addEventListener('click', () => { hide(); onUndo(); });
+  btn.addEventListener('click', () => { hide(); onUndo(); }, { once: true });
   showUndoToast._t = setTimeout(hide, 6000);
 }
 function showRecordToast(msg) {
   let t = $('#recordToast');
-  if (!t) { t = document.createElement('div'); t.id = 'recordToast'; document.body.appendChild(t); }
+  if (!t) { t = document.createElement('div'); t.id = 'recordToast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
   t.textContent = msg;
   t.classList.add('on');
   clearTimeout(showRecordToast._t);
@@ -4749,6 +4776,13 @@ function dayXpInfo(k, ctx, liveMs, liveStart) {
 }
 let _xpCache = { min: -1, live: -1, val: null };
 const xpReset = () => { _xpCache = { min: -1, live: -1, val: null }; };
+// Dado mudou (sessão, grade, contrato, doc do plano, sync): os três memos por minuto (XP,
+// ritmo de 28 dias e duelo) caducam JUNTOS, senão a tela mostrava número velho por até 60 s.
+function statsDirty() {
+  xpReset();
+  _paceCache = { min: -1, val: null };
+  _dueloCache = { min: -1, val: null };
+}
 function computeXp() {
   const now = new Date();
   const live = state.running ? state.totalElapsedMs + (state.paused ? 0 : Date.now() - state.startedAt) : 0;
@@ -4885,7 +4919,6 @@ function toggleRotina(dk_, id) {
   const antes = computeXp().total;
   if (D[key] === 1) delete D[key]; else D[key] = 1;
   saveH2(D);
-  xpReset();
   renderToday();
   popXp(computeXp().total - antes);
 }
@@ -6012,6 +6045,7 @@ function applyServerSnapshot(snap) {
       // Timer ativo: sincroniza de verdade (adota / reconcilia pausa / limpa no tombstone)
       if (S.activeTimer !== undefined && typeof applyRemoteTimer === 'function') applyRemoteTimer(S.activeTimer);
     }
+    statsDirty(); // sessões, grade e doc podem ter vindo do servidor: nada de número velho nos renders abaixo
     // #19: NÃO troca a categoria da sessão em andamento (senão grava no lugar errado)
     if (!state.running) {
       state.category = loadSelectedCategory();
@@ -6198,6 +6232,10 @@ function updateSyncUI() {
   }
 }
 
+// Número desta versão. Tem de ser o MESMO do CACHE_NAME em public/service-worker.js (o
+// tests/smoke.js confere): a casca Windows bloqueia o service worker, então lá os caches
+// não dizem a versão e o painel mostrava "App ?".
+const APP_VERSION = 178;
 // Versão do app no painel de conta: a LOCAL vem dos caches do SW (verdade deste device);
 // a do servidor denuncia atualização pendente — essencial pra depurar device desatualizado
 async function updateAppVersionLine() {
@@ -6209,6 +6247,7 @@ async function updateAppVersionLine() {
     const vs = ks.map(k => (k.match(/^timer-sessoes-v(\d+)$/) || [])[1]).filter(Boolean).map(Number);
     if (vs.length) local = 'v' + Math.max(...vs);
   } catch {}
+  if (local === '?') local = 'v' + APP_VERSION; // sem service worker (casca Windows, 1ª visita)
   el.textContent = 'App ' + local + ' · device ' + String(typeof DEVICE_ID !== 'undefined' ? DEVICE_ID : '?').slice(0, 8);
   if (localStorage.getItem('timerApiForbidden') === '1') {
     el.textContent += ' · SEM ACESSO ao sync — envie este código pro dono liberar: ' + (syncCode || '?');
@@ -6249,6 +6288,7 @@ $('#disconnectBtn').addEventListener('click', async () => {
 const _origSaveSession = saveSession;
 saveSession = function(...args) { // repassa TODOS os args (o 4º, `at`, credita o dia certo)
   _origSaveSession(...args);
+  statsDirty();
   rewindSessionCursor(args[3]); // `at` explícito no passado: garante que entra no próximo push
   markLocalUpdate();
   // Sessões são dado crítico: push imediato em vez de debounced
@@ -7600,6 +7640,7 @@ function addManualSession(category, durationMs, subcategory, dateStr, atMs) {
   if (subcategory) rec.subcategory = subcategory;
   sessions[dateStr].push(rec);
   localStorage.setItem('timerSessions', JSON.stringify(sessions));
+  statsDirty();
   rewindSessionCursor(at); // lançamento retroativo: sem isto nunca saía deste aparelho
   markLocalUpdate();
   if (syncCode && window.API_BASE && !isApplyingRemote) pushToCloud();
@@ -7791,6 +7832,7 @@ function loadWeekPlan() {
 function saveWeekPlan(p) {
   localStorage.setItem('timerWeekPlan', JSON.stringify(p));
   stampBlob('weekPlan');
+  statsDirty();
   if (typeof triggerSync === 'function') triggerSync();
 }
 function parsePlanVal(s) {
@@ -9747,7 +9789,7 @@ function loadH2() {
   localStorage.setItem('timerH2Plan', JSON.stringify(mig));
   return mig;
 }
-function saveH2(o) { localStorage.setItem('timerH2Plan', JSON.stringify(o)); stampBlob('h2Plan'); if (typeof triggerSyncSlow === 'function') triggerSyncSlow(); }
+function saveH2(o) { localStorage.setItem('timerH2Plan', JSON.stringify(o)); stampBlob('h2Plan'); statsDirty(); if (typeof triggerSyncSlow === 'function') triggerSyncSlow(); }
 
 let h2Active = localStorage.getItem('timerH2Tab') || 'okrs';
 

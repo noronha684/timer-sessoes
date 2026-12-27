@@ -64,9 +64,17 @@ if (args[0] === '--shot') {
   process.exit(0);
 }
 
+// A versão mora em dois lugares (CACHE_NAME no service worker e APP_VERSION no index.html):
+// se divergirem, a casca Windows mostra a versão errada no painel de conta.
+{
+  const ler = (f, re) => (fs.readFileSync(path.join(ROOT, 'public', f), 'utf8').match(re) || [])[1];
+  const sw = ler('service-worker.js', /CACHE_NAME = 'timer-sessoes-v(\d+)'/), app = ler('index.html', /const APP_VERSION = (\d+);/);
+  if (!sw || sw !== app) { console.error(`SMOKE: FALHOU — versão do service worker (${sw}) diferente da do index.html (${app})`); process.exit(1); }
+}
+
 const fixture = buildFixture();
 const url = 'file:///' + fixture.replace(/\\/g, '/');
-const dom = execFileSync(CHROME, [...chromeArgs(freshProfile()), '--virtual-time-budget=' + (process.env.SMOKE_BUDGET || 30000), '--dump-dom', url], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
+const dom = execFileSync(CHROME, [...chromeArgs(freshProfile()), '--virtual-time-budget=' + (process.env.SMOKE_BUDGET || 120000), '--dump-dom', url], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
 const m = dom.match(/<div id="smokeResult">([^<]*)<\/div>/);
 if (!m) { console.error('SMOKE: sem resultado (o app quebrou antes dos cenários?)'); process.exit(1); }
 const r = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));

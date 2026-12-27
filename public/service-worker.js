@@ -116,3 +116,10 @@ self.addEventListener('fetch', (event) => {
     })
   );
 });
+
+// Tocar na notificação de fim de sessão volta para o app aberto (ou abre)
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    .then((l) => (l.length ? l[0].focus() : self.clients.openWindow('./'))));
+});

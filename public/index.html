@@ -2091,7 +2091,7 @@ window.firebaseConfig = {
   .ring-progress {
     fill: none; stroke: url(#ringGrad); stroke-width: 4; stroke-linecap: round;
     stroke-dasharray: 565.49; transform: rotate(-90deg); transform-origin: center;
-    transition: stroke-dashoffset 0.95s linear;
+    transition: none;
     filter: drop-shadow(0 0 6px rgba(242,242,240,0.5));
   }
   .timer-center { display: flex; flex-direction: column; align-items: center; gap: 6px; z-index: 1; }
@@ -2333,6 +2333,7 @@ window.firebaseConfig = {
     cursor: pointer; font: inherit; transition: background .15s ease, border-color .15s ease;
   }
   .account-chip:hover { background: var(--card-elev); border-color: var(--border-strong); }
+  .account-chip.pend::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--warn); flex: none; } /* envio pendente há mais de 1 min */
   .account-avatar {
     width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; overflow: hidden;
     display: grid; place-items: center;
@@ -3684,6 +3685,10 @@ window.firebaseConfig = {
       <label class="goal-form-label" for="manualSubSelect">Subcategoria</label>
       <select class="new-cat-input" id="manualSubSelect" style="width:100%; margin-bottom:14px;"></select>
     </div>
+    <div id="manualTagWrap" style="display:none;">
+      <label class="goal-form-label" for="manualTagSelect">Bloco do plano</label>
+      <select class="new-cat-input" id="manualTagSelect" style="width:100%; margin-bottom:14px;"></select>
+    </div>
     <label class="goal-form-label" for="manualMinutesInput">Duração (minutos)</label>
     <input type="number" class="new-cat-input" id="manualMinutesInput" placeholder="ex: 50" min="1" max="600" inputmode="numeric" style="width:100%; margin-bottom:14px;">
     <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
@@ -3753,14 +3758,25 @@ window.firebaseConfig = {
 
 <script>
 if ('serviceWorker' in navigator) {
-  // Recarrega automaticamente quando uma versão nova do app fica ativa
-  let _swRefreshing = false, _swTinha = !!navigator.serviceWorker.controller;
+  // Versão nova ativa → recarrega sozinho, mas só em hora boa (regra em swHoraBoa)
+  let swTinhaControle = !!navigator.serviceWorker.controller, swPendDesde = 0, swGestoAt = 0, swTimer = 0;
+  for (const ev of ['pointerdown', 'keydown', 'input']) window.addEventListener(ev, () => { swGestoAt = Date.now(); }, { capture: true, passive: true });
+  const swHoraBoa = () => {
+    try {
+      const oculta = document.visibilityState === 'hidden';
+      if (state.running && !state.paused) return false; // o reload mata o som do fim, o "tela ligada" e o mini timer
+      if (oculta && Date.now() - swPendDesde > 12 * 3600000) return true; // trava: nada além de sessão rodando segura mais que isso
+      if (document.querySelector('.modal-overlay.active, .alert-overlay.active')) return false;
+      return oculta || Date.now() - swGestoAt > 60000;
+    } catch { return true; } // app quebrado no boot: recarregar é o conserto
+  };
+  const swTenta = () => { if (swPendDesde && swHoraBoa()) { swPendDesde = 0; clearInterval(swTimer); location.reload(); } };
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!_swTinha) { _swTinha = true; return; } // 1ª instalação: a página já é a versão certa
-    if (_swRefreshing) return;
-    _swRefreshing = true;
-    location.reload();
+    if (!swTinhaControle) { swTinhaControle = true; return; } // 1ª instalação: a página já é a versão nova
+    if (!swPendDesde) { swPendDesde = Date.now(); window._swPendente = true; swTimer = setInterval(swTenta, 5000); }
+    swTenta();
   });
+  document.addEventListener('visibilitychange', swTenta);
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('service-worker.js').then((reg) => {
       // Procura updates ao abrir e quando volta pro app
@@ -3773,6 +3789,7 @@ if ('serviceWorker' in navigator) {
 }
 
 const $ = (s) => document.querySelector(s);
+const objeto = (v) => (v && typeof v === 'object' && !Array.isArray(v)) ? v : {}; // chave com tipo errado vale como vazia
 const rolagem = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 const display = $('#display');
 const startBtn = $('#startBtn');
@@ -3797,9 +3814,12 @@ let audioCtx = null;
 function ensureAudio() {
   try {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (audioCtx.state !== 'running') audioCtx.resume().catch(() => {}); // iPhone: 'interrupted' depois de ligação ou outro app
   } catch {}
 }
+['touchend', 'click', 'keydown'].forEach((ev) => document.addEventListener(ev, () => {
+  if (state.running && audioCtx && audioCtx.state !== 'running' && $('#soundOn').checked) ensureAudio();
+}, { passive: true }));
 
 // Wake Lock — mantém a tela ligada
 let wakeLock = null;
@@ -4298,13 +4318,16 @@ function updateDisplay() {
   const totalSec = Math.max(0, Math.ceil(state.remainingMs / 1000));
   const mm = Math.floor(totalSec / 60).toString().padStart(2, '0');
   const ss = (totalSec % 60).toString().padStart(2, '0');
-  display.textContent = `${mm}:${ss}`;
+  const txt = `${mm}:${ss}`;
+  if (display.textContent !== txt) display.textContent = txt;
   display.classList.toggle('d2-long', mm.length > 2); // 100 min ou mais: 6 caracteres não cabem no anel com o corpo de 5
-  document.title = state.running ? `${mm}:${ss} • Timer` : 'Timer de Sessões';
+  const tit = state.running ? `${txt} • Timer` : 'Timer de Sessões';
+  if (document.title !== tit) document.title = tit;
   const ring = document.getElementById('ringProgress');
   if (ring && state.durationMs > 0) {
     const ratio = Math.max(0, Math.min(1, state.remainingMs / state.durationMs));
-    ring.style.strokeDashoffset = RING_CIRCUMFERENCE * (1 - ratio);
+    const off = (RING_CIRCUMFERENCE * (1 - ratio)).toFixed(1); // 0,1 de 565 = um passo a cada ~0,6 s em 60 min
+    if (ring.style.strokeDashoffset !== off) ring.style.strokeDashoffset = off;
     ring.classList.toggle('paused', state.paused);
     // Pulsa nos últimos 60 segundos pra dar urgência
     ring.classList.toggle('urgent', !state.paused && state.remainingMs > 0 && state.remainingMs <= 60000);
@@ -4326,9 +4349,11 @@ function tick() {
   if (state.remainingMs <= 0) {
     state.remainingMs = 0;
     updateDisplay();
-    finishSession(true);
+    if (fimConferido()) finishSession(true); // caminho normal: sem espera nenhuma
+    else adiarFim('venceu');                 // estado possivelmente velho: confere antes de creditar
     return;
   }
+  if (state.remainingMs <= FIM_PRE_MS) preConferirFim();
   updateDisplay();
 }
 
@@ -4336,7 +4361,7 @@ function tick() {
 // Cada trecho contínuo de foco (entre pausas) é gravado com início/fim reais.
 let currentSegStart = null;
 function loadSegments() {
-  try { return JSON.parse(localStorage.getItem('timerSegments') || '{}'); }
+  try { return objeto(JSON.parse(localStorage.getItem('timerSegments') || '{}')); }
   catch { return {}; }
 }
 function saveSegments(s) {
@@ -4490,9 +4515,10 @@ stopBtn.addEventListener('click', () => {
 
 function finishSession(completed, opts = {}) {
   if (state.running && !opts.noSave) _xpRunSeen = true; // renderXpLine mostra "sessão +N XP" no re-render
-  let elapsedMs = state.totalElapsedMs;
+  let elapsedMs = state.totalElapsedMs, naoGravou = false;
   if (!state.paused && state.running) {
-    elapsedMs += Date.now() - state.startedAt;
+    // opts.ate: a sessão acabou antes de agora (outra começou por cima, ou o prazo venceu)
+    elapsedMs += Math.max(0, (opts.ate || Date.now()) - state.startedAt);
   }
   const sid = state.sessionId || state.startedAt;
   // Fecha o segmento de foco aberto. Se COMPLETOU, o fim real = quando o tempo acabaria
@@ -4516,10 +4542,14 @@ function finishSession(completed, opts = {}) {
   if (!opts.noSave && sid) setStopTombstone(sid);
   // opts.noSave: quem parou foi OUTRO device (a sessão foi salva lá) — aqui só limpa.
   if (elapsedMs >= 1000 && !opts.noSave) {
-    saveSession(state.category, elapsedMs, state.subcategory, (completed && sid) ? sid + state.durationMs : (opts.at || undefined));
+    try { saveSession(state.category, elapsedMs, state.subcategory, (completed && sid) ? sid + state.durationMs : (opts.at || undefined)); }
+    catch (e) { // armazenamento cheio: a cópia do timer fica guardada e a sessão é creditada ao reabrir
+      naoGravou = true; clearStopTombstone(); console.warn('saveSession:', e);
+      showRecordToast('Armazenamento cheio: a sessão não foi gravada. Libere espaço e reabra o app.');
+    }
   }
 
-  if (completed && !opts.suppressAlert) triggerAlert();
+  if (completed && !opts.suppressAlert) triggerAlert(state.category, state.durationMs, fimNominal());
 
   state.remainingMs = state.durationMs;
   state.totalElapsedMs = 0;
@@ -4534,38 +4564,162 @@ function finishSession(completed, opts = {}) {
   // Etiqueta de entrega (play no plano) vale só pra sessão que acabou — volta pra seleção
   state.subcategory = loadSelectedSubcategory();
   updateCategoryLabel();
+  renderDepoisDaSessao();
+  if (!naoGravou) persistTimerState();
+}
+function renderDepoisDaSessao() {
   renderToday();
   try { d2DpAfterSession(); } catch {} // DESIGN v178: plano de hoje acompanha o fim da sessão (real do bloco, "Iniciar próximo bloco")
   if (typeof checkNewRecords === 'function') checkNewRecords();
   if (typeof renderGoals === 'function') renderGoals();
   if (typeof renderBurndown === 'function') renderBurndown();
-  persistTimerState();
 }
 
-function triggerAlert() {
-  if ($('#soundOn').checked) playSound();
-  if ($('#visualOn').checked) {
-    // Preenche o overlay com info da sessão concluída
-    const completedMins = Math.round(state.durationMs / 60000);
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    // Restaura o título: fireAlarm troca pra "Alarme" no overlay compartilhado e nunca desfazia.
-    const at = document.querySelector('.alert-title'); if (at) at.textContent = 'Sessão concluída';
-    $('#alertCategory').textContent = state.category;
-    $('#alertDuration').textContent = completedMins >= 60
-      ? `${Math.floor(completedMins / 60)}h${(completedMins % 60).toString().padStart(2, '0')}`
-      : `${completedMins} min`;
-    $('#alertTime').textContent = `Concluída às ${timeStr}`;
-    overlay.classList.add('active');
-    if ('Notification' in window && Notification.permission === 'granted') {
-      try {
-        new Notification('Sessão concluída', {
-          body: `${state.category} • ${completedMins} min`,
-          icon: 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⏱️</text></svg>'
-        });
-      } catch {}
+// ====== Fim de sessão conferido com o servidor (v179) ======
+// Um aparelho com estado VELHO (aba escondida, PC que dormiu, PWA reaberto) creditava a sessão
+// cheia sem saber que ela foi parada ou pausada no outro. Agora:
+//  - nos últimos segundos da sessão sai um pull (preConferirFim). Se ele voltou, o zero credita
+//    na hora, igual a antes: rede boa não espera nada;
+//  - sem essa conferência, o fim vira PENDÊNCIA (timerFimPendente): a tela volta ao início, o app
+//    pergunta ao servidor e só então credita, descarta ou assume a sessão do outro aparelho;
+//  - sem resposta (offline), quem conduziu a sessão credita; espelho puro não (quem conduz grava).
+// Pendência em chave própria: iniciar outra sessão reescreve o timerActiveState.
+const FIM_PRE_MS = 6000;
+let _preFim = 0;
+function fimNominal() { return state.startedAt + state.durationMs - state.totalElapsedMs; }
+function preConferirFim() {
+  const fim = fimNominal();
+  if (_preFim === fim) return; // uma vez por fim (pausar e retomar muda o fim)
+  _preFim = fim;
+  pullFromCloud();
+}
+function fimConferido() {
+  if (!window.API_BASE || !syncCode) return true; // sem sync não há outro aparelho
+  return lastPullOkAt >= fimNominal() - FIM_PRE_MS - 1000;
+}
+// Vive na memória; a cópia no localStorage só serve para sobreviver a fechar/recarregar (se o
+// armazenamento estiver cheio, a sessão não se perde com a página aberta).
+let _fimPend = (() => { try { const p = JSON.parse(localStorage.getItem('timerFimPendente') || 'null'); return p && p.sid > 0 && p.durationMs > 0 ? p : null; } catch { return null; } })();
+function guardarFimPend(p) {
+  if (_fimPend && _fimPend.sid !== p.sid) resolverFim(false); // pendência antiga ainda aberta (raro): resolve sem mais espera
+  _fimPend = p;
+  try { localStorage.setItem('timerFimPendente', JSON.stringify(p)); } catch {}
+}
+// tipo: 'venceu' (o tempo acabou) | 'virada' (pausada de outro dia)
+function adiarFim(tipo) {
+  guardarFimPend({ tipo, sid: state.sessionId || state.startedAt, startedAt: state.startedAt, totalElapsedMs: state.totalElapsedMs,
+    durationMs: state.durationMs, category: state.category, subcategory: state.subcategory || null, owner: state.owner || null,
+    local: timerLocalGesture, seg: currentSegStart, alerta: tipo === 'venceu' });
+  currentSegStart = null; // o trecho aberto só é gravado quando o fim real for conhecido
+  // Solta a sessão como uma limpeza vinda do sync: não é gesto (não sobe o seq nem suja o timer,
+  // senão um push republicaria com carimbo novo a sessão pausada que o pull vai trazer de volta)
+  const era = isApplyingRemote;
+  isApplyingRemote = true;
+  try { finishSession(false, { suppressAlert: true, noSave: true }); } finally { isApplyingRemote = era; }
+  timerDirty = false;
+  conciliarFim();
+}
+let _conciliando = false;
+async function conciliarFim() {
+  const p = _fimPend;
+  if (!p || _conciliando) return;
+  if (!window.API_BASE || !syncCode) { resolverFim(false); return; }
+  _conciliando = true;
+  try {
+    const espera = (ms) => new Promise((r) => setTimeout(() => r(false), ms));
+    const fim = p.startedAt + p.durationMs - p.totalElapsedMs;
+    // Atrasado = o aparelho acordou agora e a rede costuma levar alguns segundos para voltar:
+    // insiste (~20 s). No horário, uma tentativa basta (a pré-conferência já foi a primeira).
+    // Conta tentativas, não relógio: página congelada no meio não pode "estourar o prazo".
+    const vezes = (p.tipo === 'virada' || Date.now() - fim > 90000) ? 8 : 1;
+    // vale também o pull que já estava no ar (a pré-conferência lenta, o do voltar-para-a-aba)
+    const desde = p.tipo === 'virada' ? Date.now() - 1000 : fim - FIM_PRE_MS - 1000;
+    let ok = false;
+    for (let i = 0; i < vezes && !ok && _fimPend === p; i++) {
+      if (i) await espera(2500);
+      ok = await Promise.race([pullFromCloud(), espera(4000)]) || lastPullOkAt >= desde;
     }
+    if (_fimPend === p) resolverFim(!!ok);
+  } finally { _conciliando = false; }
+}
+// A sessão já foi gravada por outro aparelho? O servidor guarda UM activeTimer: parar no celular e
+// começar outra apaga o "parei" da primeira, mas o registro dela chega no mesmo pull.
+//  - parada: começo virtual (at - duração) igual ao meu, ao milissegundo, qualquer que seja o relógio;
+//  - fechada na virada do dia: at = sessionId; - pausada e parada lá: mesma duração acumulada.
+function gravadaPorOutro(p) {
+  const v0 = p.startedAt - p.totalElapsedMs, all = loadSessions();
+  for (const d in all) for (const s of (all[d] || [])) {
+    if (s.category !== p.category || !(s.at >= p.sid)) continue;
+    if (s.at === p.sid) return s;
+    if (p.paused ? (p.totalElapsedMs >= 1000 && s.durationMs === p.totalElapsedMs) : Math.abs(s.at - s.durationMs - v0) < 1500) return s;
   }
+  return null;
+}
+function resolverFim(ok) {
+  const p = _fimPend;
+  if (!p) return;
+  _fimPend = null;
+  try { aplicarFim(p, ok); localStorage.removeItem('timerFimPendente'); }
+  catch (e) { _fimPend = p; console.warn('resolverFim:', e); } // armazenamento cheio: a pendência fica para a próxima
+}
+function aplicarFim(p, ok) {
+  const virada = p.tipo === 'virada';
+  const rt = _srvTimer && _srvTimer.sessionId === p.sid ? _srvTimer : null;
+  const alheia = !!p.owner && p.owner !== DEVICE_ID && !p.local;
+  let credita = true, alerta = !!p.alerta, segFim = virada ? null : p.startedAt + p.durationMs - p.totalElapsedMs;
+  const trecho = () => p.startedAt + Math.max(0, (rt.totalElapsedMs || 0) - p.totalElapsedMs); // meu trecho até a pausa feita lá
+  const reg = gravadaPorOutro({ ...p, paused: virada });
+  if (state.running && (state.sessionId || state.startedAt) === p.sid) { credita = alerta = false; segFim = rt ? trecho() : null; } // segue viva: virou espelho daqui
+  else if (rt && rt.stopped) { credita = alerta = false; segFim = rt.updatedAt; }              // pararam lá (e gravaram lá)
+  else if (rt && rt.by !== DEVICE_ID && !!rt.paused !== virada) { credita = alerta = false; segFim = virada ? null : trecho(); } // outro aparelho a conduziu depois de mim (pausou, ou retomou a minha pausada): ele fecha
+  else if (reg) { credita = alerta = false; segFim = reg.at === p.sid ? null : reg.at; }
+  else if (alheia && !ok) credita = false; // espelho sem resposta: quem conduz a sessão grava
+  if (credita) {
+    const ms = virada ? p.totalElapsedMs : p.durationMs;
+    if (!state.running) setStopTombstone(p.sid); // já com outra sessão aqui, o slot é dela
+    if (ms >= 1000) { _xpRunSeen = true; saveSession(p.category, ms, p.subcategory, virada ? p.sid : p.sid + p.durationMs); }
+    triggerSync();
+  }
+  // depois da sessão: se a gravação dela falhar (armazenamento cheio), a repetição não duplica o trecho
+  if (p.seg && segFim > p.seg + 1000) {
+    const segs = loadSegments(), key = dateKey(new Date(p.seg));
+    (segs[key] = segs[key] || []).push({ start: p.seg, end: Math.min(segFim, Date.now()), category: p.category });
+    saveSegments(segs);
+  }
+  const fim = p.startedAt + p.durationMs - p.totalElapsedMs;
+  if (alerta) triggerAlert(p.category, p.durationMs, fim);
+  else if (credita && p.boot) { // venceu com o app fechado: cartão se foi agora há pouco, senão só uma linha
+    if (!state.running && Date.now() - fim < 2 * 3600000 && Date.now() - fim > 120000) triggerAlert(p.category, p.durationMs, fim);
+    else showRecordToast(`Sessão creditada: ${Math.round(p.durationMs / 60000)} min, terminou às ${new Date(fim).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
+  }
+  renderDepoisDaSessao();
+}
+
+// `fim` = hora em que a sessão acabou de verdade. Quando o app só soube depois (PC dormindo, iPhone
+// com a tela apagada, app reaberto), o cartão diz a hora certa e não toca nem notifica: som de algo
+// que acabou faz meia hora só confunde.
+function triggerAlert(cat = state.category, durMs = state.durationMs, fim = Date.now()) {
+  const atrasoMin = Math.floor((Date.now() - fim) / 60000), tarde = atrasoMin >= 2;
+  if (!tarde && $('#soundOn').checked) playSound();
+  if (!$('#visualOn').checked) return;
+  const min = Math.round(durMs / 60000), d = new Date(fim);
+  const at = document.querySelector('.alert-title'); if (at) at.textContent = 'Sessão concluída';
+  $('#alertCategory').textContent = cat;
+  $('#alertDuration').textContent = min >= 60 ? `${Math.floor(min / 60)}h${(min % 60).toString().padStart(2, '0')}` : `${min} min`;
+  $('#alertTime').textContent = `Concluída ${dateKey(d) !== dateKey(new Date()) ? 'em ' + d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ' : ''}às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+    + (tarde ? ` · há ${atrasoMin < 60 ? atrasoMin + ' min' : formatDuration(atrasoMin * 60000)}` : '');
+  overlay.classList.add('active');
+  if (!tarde) notifica('Sessão concluída', `${cat} • ${min} min`);
+}
+// Celular só aceita notificação pelo service worker (new Notification lança). getRegistration e não
+// `ready`: na casca do Windows o SW é bloqueado e o `ready` nunca resolve.
+async function notifica(titulo, body) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration().catch(() => null);
+    if (reg && reg.active) await reg.showNotification(titulo, { body, tag: 'sessao', icon: 'icon-192.png' });
+    else new Notification(titulo, { body, icon: 'icon-192.png' });
+  } catch {}
 }
 
 $('#dismissAlert').addEventListener('click', () => {
@@ -4596,7 +4750,7 @@ function playSound() {
 }
 
 function loadHistory() {
-  try { return JSON.parse(localStorage.getItem('timerHistory') || '{}'); }
+  try { return objeto(JSON.parse(localStorage.getItem('timerHistory') || '{}')); }
   catch { return {}; }
 }
 function saveSession(category, elapsedMs, subcategory, at) {
@@ -4607,7 +4761,6 @@ function saveSession(category, elapsedMs, subcategory, at) {
   const history = loadHistory();
   if (!history[day]) history[day] = {};
   history[day][category] = (history[day][category] || 0) + elapsedMs;
-  localStorage.setItem('timerHistory', JSON.stringify(history));
 
   // Registra a sessão individual (pra contar sessões de 50min e breakdown por sub)
   const sessions = loadSessions();
@@ -4617,11 +4770,12 @@ function saveSession(category, elapsedMs, subcategory, at) {
   const rec = { category, durationMs: elapsedMs, at: when };
   if (subcategory) rec.subcategory = subcategory;
   sessions[day].push(rec);
-  localStorage.setItem('timerSessions', JSON.stringify(sessions));
+  localStorage.setItem('timerSessions', JSON.stringify(sessions)); // antes do histórico: ele se refaz a partir daqui
+  localStorage.setItem('timerHistory', JSON.stringify(history));
 }
 
 function loadSessions() {
-  try { return JSON.parse(localStorage.getItem('timerSessions') || '{}'); }
+  try { return objeto(JSON.parse(localStorage.getItem('timerSessions') || '{}')); }
   catch { return {}; }
 }
 
@@ -5162,9 +5316,11 @@ function renderXpLine() {
       return `<span class="ms${m.ok ? ' ok' : ''}">${m.ok ? '●' : '○'} ${m.label}${dica} <i>+${m.xp}</i></span>`;
     }).join('') : '';
     ml.style.display = ms.length ? '' : 'none';
-    if (!(document.activeElement && rl.contains(document.activeElement))) {
-      const hoje = dateKey(new Date());
-      const D = loadH2();
+    const hoje = dateKey(new Date()), D = loadH2();
+    if (document.activeElement && rl.contains(document.activeElement)) {
+      // foco dentro da linha: não refaz os botões (derrubaria o foco), só acende/apaga
+      rl.querySelectorAll('[data-rot]').forEach((b) => { const v = !!(b.dataset.rot === 'leve' ? isDiaLeve(D, hoje) : rotinaDone(D, hoje, b.dataset.rot)); b.classList.toggle('on', v); b.setAttribute('aria-pressed', v); });
+    } else {
       rl.innerHTML = XP_ROTINA.map((it) => `<button type="button" aria-pressed="${!!rotinaDone(D, hoje, it.id)}" class="rot-pill${rotinaDone(D, hoje, it.id) ? ' on' : ''}" data-rot="${it.id}">${it.label} <i>+${it.xp}</i></button>`).join('')
         + `<button type="button" aria-pressed="${!!isDiaLeve(D, hoje)}" class="rot-pill leve${isDiaLeve(D, hoje) ? ' on' : ''}" data-rot="leve" title="meta do dia pela metade; 30 XP já mantêm a sequência. Férias e folga: toque no dia, no Calendário">dia leve</button>`;
       rl.style.display = '';
@@ -5864,20 +6020,6 @@ function markLocalUpdate() {
 let blobStamps = (() => { try { return JSON.parse(localStorage.getItem('timerStamps') || '{}') || {}; } catch { return {}; } })();
 let stampClock = parseInt(localStorage.getItem('timerStampClock') || '0') || 0;
 function bumpClock(v) { v = Number(v) || 0; if (v > stampClock) { stampClock = v; try { localStorage.setItem('timerStampClock', String(v)); } catch {} } }
-// hasData: só semeia carimbo real pra blob COM conteúdo (evita "quem migra por último ganha"
-// e "aparelho novo não puxa": vazio recebe 0 → servidor ganha; com dado → autoritativo).
-function blobHasData(name) {
-  try {
-    if (name === 'tasks') return loadTasks().length > 0;
-    if (name === 'events') return Object.keys(loadEvents()).length > 0;
-    if (name === 'weekPlan') return Object.keys(loadWeekPlan()).length > 0;
-    if (name === 'goals') return Object.keys(loadGoals()).length > 0;
-    if (name === 'alarms') return loadAlarms().length > 0;
-    if (name === 'h2Plan') return Object.keys(loadH2()).length > 0;
-    if (name === 'target') return !!loadTarget();
-  } catch {}
-  return false;
-}
 if (!localStorage.getItem('timerStamps')) {
   // Migração pro sync versionado: semeia TODO blob com 0 → o servidor (autoritativo depois
   // do 1º device migrado) vence. Semear com Date.now() era um carimbo FALSO-alto: um device
@@ -5887,14 +6029,109 @@ if (!localStorage.getItem('timerStamps')) {
   try { localStorage.setItem('timerStamps', JSON.stringify(blobStamps)); } catch {}
 }
 function stampBlob(name) {
-  const next = Math.max(stampClock + 1, Date.now()); // sempre > tudo já visto
+  const next = BLOB3[name] ? b3Base(name).s + 1 : Math.max(stampClock + 1, Date.now()); // sempre > tudo já visto
   bumpClock(next);
   blobStamps[name] = next;
   try { localStorage.setItem('timerStamps', JSON.stringify(blobStamps)); } catch {}
 }
+// ===== Merge de 3 vias por chave (v179): h2Plan e events =====
+// O blob inteiro do último a gravar apagava as edições do outro aparelho. Para estes dois blobs o
+// aparelho guarda a BASE = {s: carimbo, d: doc} da última versão do servidor que ele viu e só conta
+// como edição sua o que difere dela. O carimbo enviado é SEMPRE base+1 (nunca o relógio): o gate do
+// worker (stamp que chega > stamp gravado) vira "só grava se o servidor ainda está na minha base";
+// se outro aparelho gravou antes, o push é recusado, a resposta traz o doc dele e o merge acontece.
+const BLOB3 = { h2Plan: ['timerH2Plan', () => loadH2()], events: ['timerEvents', () => loadEvents()] };
+const _b3 = {};
+function b3Base(n) {
+  const raw = localStorage.getItem('timerBase_' + n);
+  if (!_b3[n] || _b3[n].raw !== raw) {
+    let v = null; try { v = JSON.parse(raw); } catch {}
+    _b3[n] = { raw, val: v && v.d && typeof v.d === 'object' ? v : { s: 0, d: {} } };
+  }
+  return _b3[n].val;
+}
+const b3Env = {}; // docs enviados e ainda sem resposta: [{s: carimbo, d: doc}]
+function b3SetBase(n, stamp, doc) {
+  b3Env[n] = (b3Env[n] || []).filter((e) => e.s > stamp);
+  try { localStorage.setItem('timerBase_' + n, JSON.stringify({ s: stamp, d: doc })); } catch {}
+}
+const b3Eq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+// ordem das chaves não conta; _t é só a hora do último gesto (desempate), não é edição
+function b3Igual(a, b) {
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== '_t' && !b3Eq(a[k], b[k])) return false;
+  return true;
+}
+function b3Sujo(n) { return !b3Igual(BLOB3[n][1](), b3Base(n).d); }
+function b3Carimbo(n) { return b3Base(n).s + (b3Sujo(n) ? 1 : 0); }
+const b3Id = (r) => typeof r === 'string' ? r : (r && typeof r === 'object' && (r.id || r.code)) || null;
+const b3Lista = (v) => Array.isArray(v) && v.every(b3Id) && new Set(v.map(b3Id)).size === v.length;
+// quem mudou em relação à base leva a chave (remoção inclusive); os dois mudaram: objeto desce por
+// campo, lista casa por id, exclusão × edição fica a edição, e no resto vale o gesto mais recente
+function merge3(b, l, s, localGanha) {
+  if (b3Eq(l, s) || b3Eq(s, b)) return l;
+  if (b3Eq(l, b)) return s;
+  const obj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (obj(l) && obj(s)) {
+    const base = obj(b) ? b : {}, out = {};
+    for (const k of new Set([...Object.keys(s), ...Object.keys(l)])) {
+      const v = merge3(base[k], l[k], s[k], localGanha);
+      if (v !== undefined) out[k] = v;
+    }
+    return out;
+  }
+  if (b3Lista(l) && b3Lista(s)) {
+    const mapa = (v) => new Map((b3Lista(v) ? v : []).map((r) => [b3Id(r), r]));
+    const B = mapa(b), L = mapa(l), S = mapa(s);
+    const reordenei = [...L.keys()].filter((k) => B.has(k)).join('\n') !== [...B.keys()].filter((k) => L.has(k)).join('\n');
+    const ids = new Set(reordenei ? [...L.keys(), ...S.keys()] : [...S.keys(), ...L.keys()]);
+    return [...ids].map((k) => merge3(B.get(k), L.get(k), S.get(k), localGanha)).filter((v) => v !== undefined);
+  }
+  if (l === undefined) return s;
+  if (s === undefined) return l;
+  return localGanha ? l : s;
+}
+// Chegou uma versão do servidor. true = o doc local mudou (quem chama re-renderiza).
+function b3Rebase(n, srvDoc, srvStamp) {
+  const base = b3Base(n);
+  if (!(srvStamp > base.s)) return false; // é a minha base, ou resposta atrasada de um push antigo
+  const local = BLOB3[n][1]();
+  // resposta de push que se perdeu: o que o servidor mostra é um doc MEU, e a base é ele. Contra a
+  // base antiga, o que eu apaguei depois de enviar voltaria.
+  const meu = (b3Env[n] || []).find((e) => e.s === srvStamp && b3Igual(e.d, srvDoc));
+  const novo = merge3(meu ? meu.d : base.d, local, srvDoc, (local._t || srvStamp) >= Math.max(srvDoc._t || 0, srvStamp));
+  if (local._t || srvDoc._t) novo._t = Math.max(local._t || 0, srvDoc._t || 0);
+  b3SetBase(n, srvStamp, srvDoc);
+  localStorage.setItem(BLOB3[n][0], JSON.stringify(novo));
+  blobStamps[n] = b3Carimbo(n);
+  try { localStorage.setItem('timerStamps', JSON.stringify(blobStamps)); } catch {}
+  return !b3Igual(novo, local);
+}
+// 1ª abertura desta versão (ou volta de um rollback, em que a v178 carimbou com o relógio): a base
+// é o próprio doc local com o carimbo dele. Vale a regra antiga uma última vez (carimbo maior leva).
+for (const n in BLOB3) {
+  const st = Number(blobStamps[n]) || 0;
+  if (!localStorage.getItem('timerBase_' + n) || st > b3Base(n).s + 1) b3SetBase(n, st, BLOB3[n][1]());
+}
+
+// ===== O que o servidor já tem (v179) =====
+// Todo push levava 110 a 130 KB (os trechos de foco inteiros) para contar que uma pílula mudou, e o
+// do fechamento nem saía (o navegador recusa mais de 64 KiB). Agora vai só o que difere do que o
+// servidor mostrou por último. `st`: carimbo dos blobs versionados. `c`: hash dos sem carimbo.
+// `dia`: um push completo por dia, de garantia. Vale junto com o lastServerStamp: o que mudar lá
+// chega no próximo pull e atualiza aqui.
+const VERSIONADOS = ['tasks', 'events', 'weekPlan', 'goals', 'alarms', 'h2Plan', 'target'];
+let srvVisto = (() => { try { const v = JSON.parse(localStorage.getItem('timerSrvVisto')); return v && v.st && v.c ? v : null; } catch { return null; } })() || { uid: '', dia: '', st: {}, c: {} };
+function gravaVisto() { try { localStorage.setItem('timerSrvVisto', JSON.stringify(srvVisto)); } catch {} }
+function cegoHash(v) { // chaves em ordem: a ordem local difere da do servidor sem ser edição
+  const t = JSON.stringify(v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v).sort().map((k) => [k, v[k]]) : v) || '';
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+  return t.length + ':' + (h >>> 0).toString(36);
+}
+function blobSujo(n) { return BLOB3[n] ? b3Sujo(n) : (blobStamps[n] || 0) > (srvVisto.st[n] || 0); }
 // carimbo do servidor já aplicado (pro ?since= do pull incremental)
 let lastServerStamp = parseInt(localStorage.getItem('timerServerStamp') || '0') || 0;
-function setServerStamp(v) {
+function setServerStamp(v) { // só DEPOIS de aplicar: é a promessa de que este aparelho já tem tudo até aqui
   if (typeof v === 'number' && v > 0) { lastServerStamp = v; try { localStorage.setItem('timerServerStamp', String(v)); } catch {} }
 }
 
@@ -5932,6 +6169,14 @@ let _whoamiUid = '';
 function recomputeSyncCode() {
   syncCode = currentUser ? currentUser.uid : ''; // só sincroniza logado (API exige Bearer)
   if (syncCode !== _whoamiUid) { _whoamiDone = false; _whoamiUid = syncCode; } // trocou de conta: re-consulta
+  if (syncCode && srvVisto.uid !== syncCode) {
+    if (srvVisto.uid) { // OUTRA conta neste aparelho: nada do que ele sabia sobre o servidor vale para ela
+      lastServerStamp = 0; try { localStorage.removeItem('timerServerStamp'); } catch {}
+      for (const n in BLOB3) { b3Env[n] = []; b3SetBase(n, 0, BLOB3[n][1]()); }
+    }
+    srvVisto = { uid: syncCode, dia: '', st: {}, c: {} };
+    gravaVisto();
+  }
   if (syncCode) refreshWhoami();
 }
 recomputeSyncCode();
@@ -6031,7 +6276,7 @@ function buildPushPayload() {
     sessions: sessionsDelta(),
     categories: loadCategories(),
     settings: {
-      _stamps: blobStamps, // carimbos por blob (versionamento last-writer-wins)
+      _stamps: { ...blobStamps, h2Plan: b3Carimbo('h2Plan'), events: b3Carimbo('events') }, // h2Plan/events: base+1 se houver edição minha
       selectedCategory: loadSelectedCategory(),
       selectedSubcategory: loadSelectedSubcategory(),
       subcategories: loadSubcats(),
@@ -6084,42 +6329,100 @@ function setStopTombstone(sessionId) { try { localStorage.setItem('timerStopTomb
 function loadStopTombstone() { try { return JSON.parse(localStorage.getItem('timerStopTombstone') || 'null'); } catch { return null; } }
 function clearStopTombstone() { try { localStorage.removeItem('timerStopTombstone'); } catch {} }
 
-// Flush síncrono no fechamento (pagehide/hidden): fetch keepalive com o token em cache,
-// SEM await (o browser não garante continuações de promise no unload). Fire-and-forget:
-// não avança lastPushedSessionAt (o dedupe do servidor cobre um reenvio no próximo push).
+// Tira do push o que o servidor já tem. `cegos` = hash do que foi, para registrar se for aceito.
+function enxugarPayload(p) {
+  const completo = srvVisto.dia !== dateKey(new Date()), S = p.settings, cegos = {};
+  p.settings = {};
+  for (const k in S) {
+    if (S[k] === undefined) continue;
+    if (k !== '_stamps' && k !== 'activeTimer' && VERSIONADOS.includes(k)) { if (!completo && k in srvVisto.st && !blobSujo(k)) continue; }
+    else if (k !== '_stamps' && k !== 'activeTimer') { const h = cegoHash(S[k]); if (!completo && srvVisto.c[k] === h) continue; cegos[k] = h; }
+    p.settings[k] = S[k];
+  }
+  const h = cegoHash(p.categories);
+  if (completo || srvVisto.c.categories !== h) cegos.categories = h; else delete p.categories;
+  return { p, cegos, completo };
+}
+function b3Enviou(p) {
+  for (const n in BLOB3) if (p.settings[n]) b3Env[n] = [...(b3Env[n] || []), { s: p.settings._stamps[n], d: p.settings[n] }].slice(-4);
+}
+// O servidor aceitou: registra o que ele passou a ter e aplica a resposta. Serve ao push e ao flush.
+function pushAceito(p, cegos, snap, timerGen) {
+  // timer embarcado e aceito (rodando OU tombstone) → não reenvia até o próximo gesto local; a
+  // geração protege o gesto feito com o push em voo. O tombstone só sai se foi ELE que embarcou:
+  // payload "rodando" montado antes de um stop em voo apagava o "parei" sem nunca enviá-lo.
+  const at = p.settings.activeTimer;
+  if (at) {
+    if (at.stopped) { const t = loadStopTombstone(); if (t && t.sessionId === at.sessionId) clearStopTombstone(); }
+    if (timerDirtyGen === timerGen) timerDirty = false;
+  }
+  Object.assign(srvVisto.c, cegos); // antes do apply: se a resposta trouxer a chave, vale o que veio
+  // `iguais`: ficou gravado exatamente como mandei, por isso o doc não volta na resposta. Tem de ser
+  // dito pela API: "não veio" sozinho também é o que a antiga responde quando recusa um doc velho.
+  const st = (snap && snap.settings && snap.settings._stamps) || {};
+  for (const n of (snap && snap.iguais) || []) if (BLOB3[n] && p.settings[n] && st[n] > b3Base(n).s) b3SetBase(n, st[n], p.settings[n]);
+  applyServerSnapshot(snap);
+}
+
+// ===== Pendência de envio (v179) =====
+// Fica pendente: push que falhou, flush de fechamento (que nunca leva tudo) e merge que juntou edição
+// minha. Quem repete é o pull que deu certo (prova de que há rede) e o evento 'online'. `ger`: um push
+// que saiu antes da pendência não a apaga. `desde`: 1ª falha sem nenhum sucesso depois (tela).
+const envio = { pend: false, ger: 0, emVoo: 0, erros: 0, naoAntes: 0, desde: 0, status: 0 };
+function envioPende() { envio.pend = true; envio.ger++; }
+function repetePendente() {
+  if ((envio.pend || b3Sujo('h2Plan') || b3Sujo('events')) && !envio.emVoo && !syncDebounceTimer && Date.now() >= envio.naoAntes) pushToCloud(true);
+}
+window.addEventListener('online', () => { envio.naoAntes = 0; pullFromCloud(); });
+
+// Flush no fechamento (pagehide/hidden): fetch keepalive com o token em cache, SEM await antes (o
+// browser não garante continuações de promise no unload). O navegador recusa keepalive acima de
+// 64 KiB, então vai o que importa, do menor para o maior, até 60 KB: timer, sessões novas e blobs
+// editados. Devolve false se sobrou coisa: com a página viva, quem chama faz o push normal.
+const BEACON_MAX = 60000;
 function beaconPush() {
-  if (!window.API_BASE || !syncCode || !_lastIdToken) return false;
+  if (!window.API_BASE || !syncCode || !_lastIdToken) { envioPende(); return false; }
   try {
-    const payload = buildPushPayload();
-    const genAtBuild = timerDirtyGen;
+    const { p: cheio } = enxugarPayload(buildPushPayload()), S = cheio.settings;
+    if (!cheio.categories && !Object.keys(cheio.sessions).length && Object.keys(S).length === 1) return true; // só o _stamps: o servidor já tem tudo
+    envioPende(); // ao voltar, o 1º pull repete o que faltar
+    let p = { uid: cheio.uid, sessions: {}, settings: { _stamps: S._stamps }, sinceSessions: cheio.sinceSessions };
+    let vazio = true, completo = !cheio.categories;
+    const tenta = (q) => { if (new Blob([JSON.stringify(q)]).size <= BEACON_MAX) { p = q; vazio = false; } else completo = false; };
+    if (S.activeTimer) tenta({ ...p, settings: { ...p.settings, activeTimer: S.activeTimer } });
+    if (Object.keys(cheio.sessions).length) tenta({ ...p, sessions: cheio.sessions });
+    const soEditados = VERSIONADOS.filter((n) => n in S && blobSujo(n)).sort((a, b) => JSON.stringify(S[a]).length - JSON.stringify(S[b]).length);
+    for (const n of soEditados) tenta({ ...p, settings: { ...p.settings, [n]: S[n] } });
+    for (const k in S) if (!(k in p.settings)) completo = false; // trechos de foco, sono, subcategorias: push normal
+    if (vazio) return false;
+    const genAtBuild = timerDirtyGen, uid = syncCode;
+    b3Enviou(p);
     fetch(`${window.API_BASE}/api/sync`, {
       method: 'POST', keepalive: true,
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + _lastIdToken },
-      body: JSON.stringify(payload),
-    }).then((r) => {
-      // Se a página seguir viva (tela desligada ≠ fechada), confirma como o pushToCloud:
-      // sem isso, pausa+background deixava dirty=true e o reabrir re-publicava estado
-      // velho com carimbo novo (mesma família do bug de reversão de pausa)
-      if (!r.ok || !payload.settings || payload.settings.activeTimer === undefined) return;
-      const embarcou = payload.settings.activeTimer;
-      if (embarcou.stopped) {
-        const t = loadStopTombstone();
-        if (t && t.sessionId === embarcou.sessionId) clearStopTombstone();
-      }
-      if (timerDirtyGen === genAtBuild) timerDirty = false;
+      body: JSON.stringify(p),
+    }).then(async (r) => {
+      // Se a página seguir viva (tela desligada ≠ fechada), confirma como o pushToCloud: sem isso,
+      // pausa+background deixava dirty=true e o reabrir re-publicava estado velho com carimbo novo
+      if (!r.ok) return;
+      const snap = await r.json();
+      if (syncCode === uid) pushAceito(p, {}, snap, genAtBuild);
     }).catch(() => {});
-    return true;
+    return completo;
   } catch { return false; }
 }
 
-async function pushToCloud() {
+async function pushToCloud(repeticao) {
   if (!window.API_BASE || !syncCode || isApplyingRemote) return;
+  const ger = envio.ger, uid = syncCode;
+  envio.emVoo++;
   try {
     const beforeMax = maxSessionAt();
     const cursorGenAtBuild = sessionCursorGen;
-    const payload = buildPushPayload();
+    const { p: payload, cegos, completo } = enxugarPayload(buildPushPayload());
     const timerGenAtBuild = timerDirtyGen;
     const bodyStr = JSON.stringify(payload);
+    b3Enviou(payload);
     let res = await fetch(`${window.API_BASE}/api/sync`, {
       method: 'POST', headers: await authHeaders({ 'Content-Type': 'application/json' }), body: bodyStr,
     });
@@ -6128,7 +6431,12 @@ async function pushToCloud() {
         method: 'POST', headers: await authHeaders({ 'Content-Type': 'application/json' }, true), body: bodyStr,
       });
     }
-    if (!res.ok) throw new Error('sync failed ' + res.status);
+    if (!res.ok) { const e = new Error('sync failed ' + res.status); e.http = res.status; throw e; }
+    const merged = await res.json();
+    if (syncCode !== uid) return; // saiu ou trocou de conta com o push em voo
+    if (envio.ger === ger) envio.pend = false;
+    envio.erros = envio.naoAntes = envio.desde = envio.status = 0;
+    if (completo) srvVisto.dia = dateKey(new Date());
     // Push bem-sucedido: tudo até beforeMax está no servidor → não reenvia mais
     // nunca avança além de AGORA: uma sessão com `at` no futuro deixava o cursor lá na
     // frente e toda sessão real seguinte ficava fora do delta (o servidor dedupa o reenvio)
@@ -6137,29 +6445,27 @@ async function pushToCloud() {
     lastPushedSessionAt = sessionCursorGen === cursorGenAtBuild ? novoCursor : Math.min(lastPushedSessionAt, novoCursor);
     try { localStorage.setItem('timerLastPushedSessionAt', String(lastPushedSessionAt)); } catch {}
     if (cursorBackfillPend) { cursorBackfillPend = false; try { localStorage.setItem('timerCursorBackfill172', '1'); } catch {} }
-    const merged = await res.json();
-    // Só limpa o tombstone se o TOMBSTONE embarcou neste push — payload "rodando"
-    // montado antes de um stop em voo também passava no teste antigo (!== undefined)
-    // e apagava o "parei" sem nunca enviá-lo
-    if (payload.settings && payload.settings.activeTimer !== undefined) {
-      const embarcou = payload.settings.activeTimer;
-      if (embarcou.stopped) {
-        const t = loadStopTombstone();
-        if (t && t.sessionId === embarcou.sessionId) clearStopTombstone();
-      }
-      // timer embarcado e aceito (rodando OU tombstone) → não reenvia até o próximo
-      // gesto local; gen protege gesto feito com o push em voo
-      if (timerDirtyGen === timerGenAtBuild) timerDirty = false;
-    }
-    // O servidor já mesclou — aplica de volta como remoto (mas sem device check pois é nossa resposta)
-    applyServerSnapshot(merged);
     lastSyncedAt = new Date();
-    updateSyncUI();
-  } catch (e) { console.warn('pushToCloud:', e); }
+    // o push entrou: erro ao aplicar a RESPOSTA (armazenamento cheio) não é envio pendente
+    try { pushAceito(payload, cegos, merged, timerGenAtBuild); } catch (e) { console.warn('resposta do push não aplicada:', e); }
+  } catch (e) {
+    console.warn('pushToCloud:', e);
+    envioPende();
+    envio.desde = envio.desde || Date.now();
+    envio.status = (e && e.http) || 0;
+    // Servidor recusou, ou a repetição falhou logo depois de um pull que deu certo: espera 1, 2,
+    // 4... até 15 min. Sem rede não há espera (repetir já depende de um pull responder), e gesto
+    // novo tenta sempre na hora.
+    if (envio.status || repeticao) { envio.erros++; envio.naoAntes = Date.now() + Math.min(15, 2 ** (envio.erros - 1)) * 60000; }
+  } finally { envio.emVoo--; }
+  updateSyncUI();
 }
 
+// Devolve true se o servidor respondeu. lastPullOkAt = quando o último pull que deu certo SAIU.
+let lastPullOkAt = 0;
 async function pullFromCloud() {
-  if (!window.API_BASE || !syncCode) return;
+  if (!window.API_BASE || !syncCode) return false;
+  const saiuEm = Date.now(), uid = syncCode;
   try {
     // ?since=<carimbo>: o servidor responde {unchanged:true} (~50 bytes) quando nada mudou
     const surl = `${window.API_BASE}/api/snapshot?uid=${encodeURIComponent(syncCode)}&since=${lastServerStamp}`;
@@ -6168,11 +6474,15 @@ async function pullFromCloud() {
     try { if (res.status === 403) localStorage.setItem('timerApiForbidden', '1'); else if (res.ok) localStorage.removeItem('timerApiForbidden'); } catch {}
     if (!res.ok) throw new Error('snapshot failed ' + res.status);
     const snap = await res.json();
+    if (syncCode !== uid) return false;
     applyServerSnapshot(snap);
     if (typeof refreshWhoami === 'function') refreshWhoami(); // re-tenta até responder (_whoamiDone guarda)
     lastSyncedAt = new Date();
+    lastPullOkAt = Math.max(lastPullOkAt, saiuEm);
     updateSyncUI();
-  } catch (e) { console.warn('pullFromCloud:', e); }
+    repetePendente();
+    return true;
+  } catch (e) { console.warn('pullFromCloud:', e); updateSyncUI(); return false; }
 }
 
 // True se o usuário está digitando num campo editável (evita re-render que rouba o foco)
@@ -6188,7 +6498,7 @@ function isEditingField() {
 
 function applyServerSnapshot(snap) {
   if (!snap || snap.unchanged) { if (snap && snap.serverStamp) setServerStamp(snap.serverStamp); return; } // #8: nada mudou
-  setServerStamp(snap.serverStamp);
+  const primeiro = !lastServerStamp;
   isApplyingRemote = true;
   try {
     // Sessões: merge aditivo (append-only) — inalterado
@@ -6256,8 +6566,7 @@ function applyServerSnapshot(snap) {
       if (Array.isArray(S.alarms) && takeServer('alarms')) { localStorage.setItem('timerAlarms', JSON.stringify(S.alarms)); adopt('alarms'); }
       if (S.goals && typeof S.goals === 'object' && takeServer('goals')) { localStorage.setItem('timerGoals', JSON.stringify(S.goals)); adopt('goals'); }
       if (S.weekPlan && typeof S.weekPlan === 'object' && takeServer('weekPlan')) { localStorage.setItem('timerWeekPlan', JSON.stringify(S.weekPlan)); adopt('weekPlan'); }
-      if (S.h2Plan && typeof S.h2Plan === 'object' && takeServer('h2Plan')) {
-        localStorage.setItem('timerH2Plan', JSON.stringify(S.h2Plan)); adopt('h2Plan');
+      if (S.h2Plan && typeof S.h2Plan === 'object' && b3Rebase('h2Plan', S.h2Plan, (srvStamps || {}).h2Plan || 0)) {
         // ANTES do render: o semestre da aba é derivado do início do plano (h2Sem) — com o
         // H2_WEEKPLAN velho a tela ficava no semestre antigo e gravava nas chaves erradas
         if (typeof h2ApplyPlanConfig === 'function') h2ApplyPlanConfig();
@@ -6279,7 +6588,7 @@ function applyServerSnapshot(snap) {
       }
       // Eventos: versionado substitui; legado faz união por id (dedupe)
       if (S.events && typeof S.events === 'object') {
-        if (versioned) { if (takeServer('events')) { localStorage.setItem('timerEvents', JSON.stringify(S.events)); adopt('events'); } }
+        if (versioned) b3Rebase('events', S.events, srvStamps.events || 0);
         else {
           const merged = { ...loadEvents() };
           for (const dk in S.events) { const byId = new Map((merged[dk] || []).map(e => [e.id, e])); for (const e of S.events[dk]) byId.set(e.id, e); merged[dk] = [...byId.values()]; }
@@ -6289,13 +6598,27 @@ function applyServerSnapshot(snap) {
       // Timer ativo: sincroniza de verdade (adota / reconcilia pausa / limpa no tombstone)
       if (S.activeTimer !== undefined && typeof applyRemoteTimer === 'function') applyRemoteTimer(S.activeTimer);
     }
+    // Dado aplicado: só agora este aparelho pode dizer que viu até aqui (erro no meio, com o armazenamento
+    // cheio por exemplo, fazia o próximo pull responder "nada mudou" e a edição do outro sumia)
+    if (versioned) srvVisto.st = { ...srvStamps };
+    for (const k in (snap.settings || {})) if (k !== '_stamps' && k !== 'activeTimer' && !VERSIONADOS.includes(k)) srvVisto.c[k] = cegoHash(snap.settings[k]);
+    if (Array.isArray(snap.categories)) srvVisto.c.categories = cegoHash(snap.categories);
+    gravaVisto();
+    setServerStamp(snap.serverStamp);
+    // O servidor está à frente num blob e o doc dele não veio (push recusado pela API antiga, que só
+    // devolve o que mudou no último minuto; apply que se perdeu): o próximo pull pede tudo.
+    if (versioned && VERSIONADOS.some((n) => !(n in snap.settings) && (srvStamps[n] || 0) > (BLOB3[n] ? b3Base(n).s : (blobStamps[n] || 0)))) {
+      lastServerStamp = 0; try { localStorage.removeItem('timerServerStamp'); } catch {}
+    }
     statsDirty(); // sessões, grade e doc podem ter vindo do servidor: nada de número velho nos renders abaixo
+    try {
     // #19: NÃO troca a categoria da sessão em andamento (senão grava no lugar errado)
     if (!state.running) {
       state.category = loadSelectedCategory();
       state.subcategory = loadSelectedSubcategory();
       updateCategoryLabel();
     }
+    if (primeiro) try { localStorage.setItem('timerLastLevel', String(computeXp().level)); } catch {} // aparelho novo: o nível veio do servidor, não é "subiu de nível"
     renderToday();
     if (typeof renderGoals === 'function') renderGoals();
     if (typeof renderBurndown === 'function') renderBurndown();
@@ -6316,9 +6639,13 @@ function applyServerSnapshot(snap) {
     // #12: painéis de calendário/agenda/sono também refletem o pull quando abertos
     if (typeof renderCalendar === 'function' && active('#cal-panel') && !isEditingField()) renderCalendar();
     if (typeof renderAgenda === 'function' && active('#agenda-panel') && !isEditingField()) renderAgenda();
+    if (window._voltaRascunho) window._voltaRascunho();
+    } catch (e) { console.error('desenho depois do sync:', e); } // tela com defeito não pode contar como sync que falhou
   } finally {
     isApplyingRemote = false;
   }
+  // o merge juntou edição minha ainda não enviada: agenda o envio (fora do isApplyingRemote)
+  if ((b3Sujo('h2Plan') || b3Sujo('events')) && !syncDebounceTimer && Date.now() >= envio.naoAntes) triggerSyncSlow();
 }
 
 // Merge não-destrutivo: junta sessões dedupadas por (at, category, durationMs)
@@ -6424,6 +6751,9 @@ function updateAccountChip() {
 
 function updateSyncUI() {
   updateAccountChip();
+  const pend = !!envio.desde && Date.now() - envio.desde > 60000; // falha que se resolve sozinha em segundos não acende nada
+  const chip = $('#accountChip');
+  if (chip) { chip.classList.toggle('pend', pend); if (pend) chip.title += ' · envio pendente'; }
   const trigger = $('#syncBtn');
   const status = $('#syncStatus');
   const conn = $('#syncConnected');
@@ -6442,10 +6772,12 @@ function updateSyncUI() {
     return;
   }
   if (syncCode) {
-    if (trigger) { trigger.textContent = currentUser ? 'Sincronizado' : 'Conectado'; trigger.classList.add('connected'); }
+    if (trigger) { trigger.textContent = pend ? 'Envio pendente' : (currentUser ? 'Sincronizado' : 'Conectado'); trigger.classList.add('connected'); }
     if (status) {
       const last = lastSyncedAt ? `Última sync: ${lastSyncedAt.toLocaleTimeString('pt-BR')}` : 'Conectado';
-      status.innerHTML = `<div style="color:var(--success)">${last}</div>`;
+      status.innerHTML = envio.desde
+        ? `<div style="color:var(--warn)">Envio pendente desde ${new Date(envio.desde).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}. Está salvo neste aparelho.${envio.status ? ` (servidor recusou: ${envio.status})` : ''}</div>`
+        : `<div style="color:var(--success)">${last}</div>`;
     }
     if (conn) conn.style.display = 'block';
     if (userInfo) {
@@ -6493,6 +6825,7 @@ async function updateAppVersionLine() {
   } catch {}
   if (local === '?') local = 'v' + APP_VERSION; // sem service worker (casca Windows, 1ª visita)
   el.textContent = 'App ' + local + ' · device ' + String(typeof DEVICE_ID !== 'undefined' ? DEVICE_ID : '?').slice(0, 8);
+  if (window._swPendente) el.textContent += ' · versão nova pronta: entra sozinha quando o app ficar parado ou ao reabrir';
   if (localStorage.getItem('timerApiForbidden') === '1') {
     el.textContent += ' · SEM ACESSO ao sync — envie este código pro dono liberar: ' + (syncCode || '?');
   }
@@ -6539,7 +6872,7 @@ saveSession = function(...args) { // repassa TODOS os args (o 4º, `at`, credita
   rewindSessionCursor(args[3]); // `at` explícito no passado: garante que entra no próximo push
   markLocalUpdate();
   // Sessões são dado crítico: push imediato em vez de debounced
-  if (syncCode && window.API_BASE && !isApplyingRemote) pushToCloud();
+  if (syncCode && window.API_BASE) { if (isApplyingRemote) envioPende(); else pushToCloud(); }
 };
 const _origSaveCategories = saveCategories;
 saveCategories = function(cats) { _origSaveCategories(cats); markLocalUpdate(); triggerSync(); };
@@ -6559,11 +6892,13 @@ function initSync() {
     recomputeSyncCode();
     stopSyncListener();
     if (syncCode) {
-      await pullFromCloud();
+      const ok = await pullFromCloud();
+      // sessão que venceu com o app fechado: só agora dá para saber se foi parada no outro aparelho
+      if (ok) resolverFim(true); else conciliarFim();
       await pushToCloud();
       startSyncListener();
-    } else if (wasConnected) {
-      // Deslogou — limpa
+    } else {
+      resolverFim(false); // sem conta não há o que conferir
     }
     updateSyncUI();
   });
@@ -6581,7 +6916,7 @@ document.addEventListener('visibilitychange', () => {
     pullFromCloud();
   } else {
     // Saindo (ainda vivo) → só flusha se há mudança pendente; keepalive confiável
-    if (syncDebounceTimer) { clearTimeout(syncDebounceTimer); syncDebounceTimer = null; beaconPush(); }
+    if (syncDebounceTimer) { clearTimeout(syncDebounceTimer); syncDebounceTimer = null; if (!beaconPush()) pushToCloud(); }
   }
 });
 // Flush antes de descarregar (refresh, fechar tab, swipe-away no PWA): keepalive síncrono,
@@ -6606,6 +6941,22 @@ function restoreTimerState() {
     return;
   }
 
+  // Venceu com o app fechado, ou pausada de outro dia: vira pendência e o timer abre livre. O
+  // crédito sai depois do 1º pull (initSync); sem rede, em ~20 s. Antes creditava aqui, às cegas.
+  const venceu = !saved.paused && Date.now() - saved.startedAt >= saved.durationMs - (saved.totalElapsedMs || 0);
+  const virada = !!saved.paused && dateKey(new Date(saved.startedAt)) !== dateKey(new Date());
+  if (venceu || virada) {
+    localStorage.removeItem('timerActiveState');
+    timerLocalGesture = !!saved.local;
+    // Sessão ALHEIA só espelhada aqui não é creditada no boot: quem a conduz/parou grava. O espelho
+    // que RETOMOU/pausou por gesto foi o último condutor (saved.local): esse credita.
+    if (saved.owner && saved.owner !== DEVICE_ID && !saved.local) return;
+    guardarFimPend({ tipo: virada ? 'virada' : 'venceu', sid: saved.sessionId || saved.startedAt, startedAt: saved.startedAt,
+      totalElapsedMs: saved.totalElapsedMs || 0, durationMs: saved.durationMs, category: saved.category, subcategory: saved.subcategory || null,
+      owner: saved.owner || null, local: !!saved.local, seg: (saved.paused || saved.owner) ? null : (saved.currentSegStart || saved.startedAt), alerta: false, boot: venceu });
+    return;
+  }
+
   state.running = true;
   state.paused = saved.paused;
   state.startedAt = saved.startedAt;
@@ -6626,29 +6977,7 @@ function restoreTimerState() {
   if (!saved.paused) elapsedTotal += Date.now() - saved.startedAt;
   state.remainingMs = saved.durationMs - elapsedTotal;
 
-  // Se o tempo acabou enquanto a página estava fechada, finaliza silenciosamente
-  // (o crédito cai no dia em que a sessão rodou — `at` determinístico em saveSession)
-  // Sessão ALHEIA = iniciada em outro device E só espelhada aqui (o último estado veio do
-  // sync, não de um gesto meu). Essa não é creditada no boot: quem a conduz/parou grava —
-  // creditar aqui, antes do 1º pull, dobrava o tempo e publicava um "parei" que matava a
-  // sessão pausada no dono. Já o espelho que RETOMOU/pausou por gesto foi o último condutor
-  // (o dono pode estar parado num estado velho): esse credita, como sempre foi.
   timerLocalGesture = !!saved.local;
-  const alheia = !!saved.owner && saved.owner !== DEVICE_ID && !saved.local;
-  if (state.remainingMs <= 0) {
-    state.remainingMs = 0;
-    finishSession(true, { suppressAlert: true, noSave: alheia });
-    return;
-  }
-
-  // Sessão PAUSADA de outro dia: não ressuscita — fecha creditando o tempo no dia em
-  // que rodou (at = início) e o timer abre zerado. Pausada só sobrevive no MESMO dia.
-  if (saved.paused && dateKey(new Date(saved.startedAt)) !== dateKey(new Date())) {
-    // at = sessionId: mesma chave que o checkDayRollover de OUTRO device usa ao fechar esta
-    // sessão na virada do dia → as duas gravações deduplicam (startedAt muda a cada retomada)
-    finishSession(false, { suppressAlert: true, at: saved.sessionId || saved.startedAt, noSave: alheia });
-    return;
-  }
 
   // Sincroniza UI pra view de sessão em andamento
   $('#focusIdle').style.display = 'none';
@@ -6685,11 +7014,12 @@ function loadAlarms() {
   catch { return []; }
 }
 function loadSleep() {
-  try { return JSON.parse(localStorage.getItem('timerSleep') || '{}'); }
+  try { return objeto(JSON.parse(localStorage.getItem('timerSleep') || '{}')); }
   catch { return {}; }
 }
 function saveSleepData(data) {
   localStorage.setItem('timerSleep', JSON.stringify(data));
+  delete srvVisto.c.sleep; // o /whoop/sync mexe no blob por fora: manda o meu inteiro, mesmo que pareça igual
   if (typeof triggerSync === 'function') triggerSync();
 }
 function whoopUid() {
@@ -6915,7 +7245,7 @@ function monthKey(d = new Date()) {
 }
 
 function loadGoals() {
-  try { return JSON.parse(localStorage.getItem('timerGoals') || '{}'); }
+  try { return objeto(JSON.parse(localStorage.getItem('timerGoals') || '{}')); }
   catch { return {}; }
 }
 function saveGoals(g) {
@@ -7319,7 +7649,7 @@ let calView = 'month';  // 'month' | 'week'
 let dayModalKey = null;
 
 function loadEvents() {
-  try { return JSON.parse(localStorage.getItem('timerEvents') || '{}'); }
+  try { return objeto(JSON.parse(localStorage.getItem('timerEvents') || '{}')); }
   catch { return {}; }
 }
 function saveEvents(ev) {
@@ -7396,13 +7726,13 @@ function renderEventCatChips() {
   }));
 }
 
-function focusTotalForDay(key) {
-  const h = loadHistory()[key];
+function focusTotalForDay(key, H) {
+  const h = (H || loadHistory())[key];
   if (!h) return 0;
   return Object.values(h).reduce((a, b) => a + b, 0);
 }
-function sleepForDay(key) {
-  const s = loadSleep()[key];
+function sleepForDay(key, S) {
+  const s = (S || loadSleep())[key];
   return s && s.durationMin ? s.durationMin * 60000 : 0;
 }
 
@@ -7494,7 +7824,7 @@ function renderCalMonth() {
   const offsetToMonday = (dow === 0 ? 6 : dow - 1);
   const gridStart = new Date(year, month, 1 - offsetToMonday);
 
-  const events = loadEvents();
+  const events = loadEvents(), H = loadHistory(), S = loadSleep();
   const planMap = (typeof h2PlanCalEntries === 'function') ? h2PlanCalEntries() : {};
   const todayKey = dateKey(new Date());
   const estreito = window.matchMedia('(max-width: 480px)').matches;
@@ -7505,8 +7835,8 @@ function renderCalMonth() {
     const key = dateKey(d);
     const otherMonth = d.getMonth() !== month;
     const dayEvents = eventsForDay(key, events);
-    const focusMs = focusTotalForDay(key);
-    const sleepMs = sleepForDay(key);
+    const focusMs = focusTotalForDay(key, H);
+    const sleepMs = sleepForDay(key, S);
 
     const hol = holidayFor(key), folga = isFolgaDay(key);
     const dayPlan = planMap[key] || [];
@@ -7837,15 +8167,15 @@ function renderCalWeek() {
   const fmt = (d) => d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' });
   $('#calRange').textContent = calWeekOffset === 0 ? 'Esta semana' : `${fmt(days[0])} – ${fmt(days[6])}`;
 
-  const events = loadEvents();
+  const events = loadEvents(), H = loadHistory(), S = loadSleep();
   const planMap = (typeof h2PlanCalEntries === 'function') ? h2PlanCalEntries() : {};
   const todayKey = dateKey(new Date());
   $('#calWeekList').innerHTML = days.map(d => {
     const key = dateKey(d);
     const dayEvents = eventsForDay(key, events);
     const dayPlan = planMap[key] || [];
-    const focusMs = focusTotalForDay(key);
-    const sleepMs = sleepForDay(key);
+    const focusMs = focusTotalForDay(key, H);
+    const sleepMs = sleepForDay(key, S);
     const dayNum = d.toLocaleDateString('pt-BR', { day: '2-digit' });       // "02"
     const weekdayAbbr = d.toLocaleDateString('pt-BR', { weekday: 'short' }).replace('.', ''); // "seg" (CSS deixa maiúsculo)
     const isWeekend = (d.getDay() === 0 || d.getDay() === 6);
@@ -7956,9 +8286,10 @@ function addManualSession(category, durationMs, subcategory, dateStr, atMs) {
   if (!sessions[dateStr]) sessions[dateStr] = [];
   // `at` único: dois blocos manuais idênticos (mesma hora HH:MM, categoria e duração) teriam
   // a MESMA chave de dedupe e o mergeSessions colapsaria os dois num só (perda de tempo real).
-  // Desloca 1ms até não colidir com um registro já existente no dia.
+  // Desloca 1ms até não colidir com um registro já existente no dia. A duração fica FORA da
+  // comparação: a chave do servidor é (hora, categoria) e o segundo bloco sumia no conflito.
   let at = atMs;
-  while (sessions[dateStr].some(s => s.at === at && s.category === category && s.durationMs === durationMs)) at++;
+  while (sessions[dateStr].some(s => s.at === at && s.category === category)) at++;
   const rec = { category, durationMs, at };
   if (subcategory) rec.subcategory = subcategory;
   sessions[dateStr].push(rec);
@@ -7983,17 +8314,34 @@ function updateManualSubs() {
     sel.innerHTML = '';
   }
 }
+// Blocos que a sessão manual pode etiquetar: os do "Em quê?" + todos os da semana da data
+// escolhida, inclusive os já marcados (o caso típico é lançar as horas depois de concluir).
+function manualTagList(dateStr) {
+  const out = h2TagOptions().map(o => o.tag), D = loadH2();
+  const w = H2_WEEKPLAN.find(x => dateStr >= x.s && dateStr <= h2AddDays(x.s, 6));
+  if (w) for (const t of h2WkTopics(D['wkw_' + w.n] != null ? D['wkw_' + w.n] : w.w)) out.push(h2TopicTag(t));
+  return [...new Set(out.filter(Boolean))];
+}
+function updateManualTags() {
+  const sel = $('#manualTagSelect'), antes = sel.value;
+  let l = []; try { l = manualTagList($('#manualDateInput').value); } catch {}
+  sel.innerHTML = '<option value="">sem etiqueta</option>' + l.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t.length > 60 ? t.slice(0, 59) + '…' : t)}</option>`).join('');
+  if (l.includes(antes)) sel.value = antes;
+  $('#manualTagWrap').style.display = l.length ? 'block' : 'none';
+}
+$('#manualDateInput').addEventListener('change', updateManualTags);
 $('#manualSessionBtn').addEventListener('click', () => {
   const sel = $('#manualCategorySelect');
   const cats = loadCategories();
   sel.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
   sel.value = state.category;
   updateManualSubs();
-  $('#manualMinutesInput').value = '50';
+  $('#manualMinutesInput').value = String(Math.round(state.durationMs / 60000)); // mesma duração do timer (padrão 60)
   const now = new Date();
   $('#manualDateInput').value = dateKey(now);
   $('#manualDateInput').max = dateKey(now);
   $('#manualTimeInput').value = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  $('#manualTagSelect').value = ''; updateManualTags();
   manualModal.classList.add('active');
 });
 $('#manualCategorySelect').addEventListener('change', updateManualSubs);
@@ -8001,12 +8349,16 @@ $('#manualModalClose').addEventListener('click', () => manualModal.classList.rem
 manualModal.addEventListener('click', (e) => { if (e.target === manualModal) manualModal.classList.remove('active'); });
 $('#saveManualBtn').addEventListener('click', () => {
   const category = $('#manualCategorySelect').value;
-  const sub = $('#manualSubSelect') ? ($('#manualSubSelect').value || null) : null;
+  const sub = $('#manualTagSelect').value || $('#manualSubSelect').value || null; // etiqueta do plano vence a subcategoria (regra do startBtn)
   const mins = parseInt($('#manualMinutesInput').value);
   const dateStr = $('#manualDateInput').value;
   const timeStr = $('#manualTimeInput').value || '12:00';
   if (!category || !mins || mins <= 0 || !dateStr) {
     alert('Preencha categoria, duração e data.');
+    return;
+  }
+  if (mins > 600) { // o max do campo não vale sem <form>; acima de 24 h o servidor descarta calado
+    alert('Duração acima de 600 min (10 h). Confira o número ou divida em blocos.');
     return;
   }
   if (dateStr > dateKey(new Date())) {
@@ -8031,8 +8383,10 @@ $('#saveManualBtn').addEventListener('click', () => {
 function updateRemoteBanner() { const b = $('#remoteTimerBanner'); if (b) b.style.display = 'none'; }
 let lastRemoteTimerStamp = 0;
 let lastRemoteTimerSeq = 0;
+let _srvTimer = null;
 function applyRemoteTimer(rt) {
   if (!rt) return;                                     // null legado
+  _srvTimer = rt; // último estado visto no servidor (resolverFim lê, inclusive o eco do que é meu)
   // Adota o seq remoto no clock Lamport ANTES de qualquer filtro: mesmo estado que eu
   // não aplico (eco/velho) avança o relógio — meu próximo gesto supera tudo já visto.
   if (rt.seq) bumpTimerSeqClock(rt.seq);
@@ -8062,7 +8416,11 @@ function applyRemoteTimer(rt) {
   if (!rt.paused && remain <= 0) return; // já expirou: quem estiver com ela rodando registra
 
   if (!state.running) {
+    // Pausada antes da meia-noite não é retomável em aparelho nenhum: quem a segura fecha na virada
+    // (ou no boot) creditando ontem. Adotar aqui matava o foco retomado hoje ou somava duas vezes.
+    if (rt.paused && dateKey(new Date(rt.updatedAt)) < dateKey(new Date())) return;
     // ADOTA: vira um timer de verdade aqui (sem gravar segmentos — o dono grava)
+    const minha = rt.device === DEVICE_ID; // sessão que começou AQUI e voltou pelo sync: sigo dono
     state.running = true;
     state.paused = !!rt.paused;
     state.startedAt = rt.startedAt;
@@ -8071,9 +8429,9 @@ function applyRemoteTimer(rt) {
     state.category = rt.category;
     state.subcategory = rt.subcategory || null;
     state.sessionId = rt.sessionId || rt.startedAt;
-    state.owner = rt.device;
+    state.owner = minha ? null : rt.device;
     state.remainingMs = rt.durationMs - (rt.totalElapsedMs || 0) - (rt.paused ? 0 : (Date.now() - rt.startedAt));
-    currentSegStart = null;
+    currentSegStart = (minha && !rt.paused) ? rt.startedAt : null;
     clearInterval(state.intervalId);
     state.intervalId = state.paused ? null : setInterval(tick, 250);
     $('#focusIdle').style.display = 'none';
@@ -8131,8 +8489,14 @@ function applyRemoteTimer(rt) {
   // Sessões DIFERENTES rodando ao mesmo tempo (raro): a ação mais recente ganha.
   // O meu tempo real é salvo como sessão antes de adotar a remota.
   if (rt.updatedAt >= (mySid || 0)) {
-    // espelho NÃO salva a sessão do dono (ele salva quando parar) — só sessão iniciada aqui
-    finishSession(false, { suppressAlert: true, noSave: !!state.owner });
+    // espelho NÃO salva a sessão do dono (ele salva quando parar) — só sessão iniciada aqui, e só
+    // se ela não foi parada (e gravada) no outro aparelho antes de esta outra começar por lá.
+    // O foco dela vai no máximo até o prazo, ou até a outra começar (não "até agora": o PC que
+    // dormiu creditaria a noite inteira).
+    const jaFoi = gravadaPorOutro({ ...state, sid: mySid });
+    const outra = Number(rt.sessionId) || 0;
+    const ate = state.paused ? undefined : Math.min(Date.now(), fimNominal(), outra > mySid ? outra : Infinity);
+    finishSession(false, { suppressAlert: true, noSave: !!state.owner || !!jaFoi, ate, at: ate, segEnd: jaFoi ? jaFoi.at : ate });
     lastRemoteTimerStamp = 0;
     lastRemoteTimerSeq = 0;
     applyRemoteTimer(rt);
@@ -8558,7 +8922,7 @@ function h2AddWeekItem(text, wk) {
   if (n == null) return null; // nº inválido: não grava item invisível (fora de 1..N)
   const D = loadH2();
   const items = h2WkItemsArr(D);
-  const id = 'i' + (items.reduce((m, it) => Math.max(m, parseInt(String(it.id).slice(1)) || 0), 0) + 1);
+  const id = 'i' + genId();
   D.h2WkItems = items.concat([{ id, text, rec: 'one', wk: String(n) }]);
   saveH2(D);
   return n;
@@ -9740,11 +10104,10 @@ function renderTasks() {
     const D = loadH2();
     const items = h2WkItemsArr(D).slice();
     const have = new Set(items.map(it => (it.text || '').trim()));
-    let seq = items.reduce((m, it) => Math.max(m, parseInt(String(it.id).slice(1)) || 0), 0);
     for (const t of loadTasks().filter(isLooseTask)) {
       const tx = looseTaskText(t);
       if (have.has(tx)) continue;
-      items.push({ id: 'i' + (++seq), text: tx, rec: 'one', wk: String(cur.n) });
+      items.push({ id: 'i' + genId(), text: tx, rec: 'one', wk: String(cur.n) });
       have.add(tx);
     }
     D.h2WkItems = items;
@@ -10203,7 +10566,7 @@ function loadH2() {
   localStorage.setItem('timerH2Plan', JSON.stringify(mig));
   return mig;
 }
-function saveH2(o) { localStorage.setItem('timerH2Plan', JSON.stringify(o)); stampBlob('h2Plan'); statsDirty(); if (typeof triggerSyncSlow === 'function') triggerSyncSlow(); }
+function saveH2(o) { o._t = Date.now(); localStorage.setItem('timerH2Plan', JSON.stringify(o)); stampBlob('h2Plan'); statsDirty(); if (typeof triggerSyncSlow === 'function') triggerSyncSlow(); }
 
 let h2Active = localStorage.getItem('timerH2Tab') || 'okrs';
 
@@ -10664,12 +11027,12 @@ function h2AnchorOf(n, D) {
   const at = h2TopicSplit(a).txt;
   return h2WkTopics(raw).find(t => h2TopicSplit(t).txt === at) || '';
 }
-function h2WkTopicsHtml(raw, n) {
+function h2WkTopicsHtml(raw, n, ctx) {
   const tp = h2WkTopics(raw);
-  const D = loadH2();
+  const D = (ctx && ctx.D) || loadH2();
   const anchor = D['wkanchor_' + n] || ''; // entrega-âncora da semana (texto do tópico)
   const realMap = h2TagHours();
-  let dupTags = new Set(); try { dupTags = h2DupTags(); } catch {}
+  let dupTags = (ctx && ctx.dup) || null; if (!dupTags) { dupTags = new Set(); try { dupTags = h2DupTags(); } catch {} }
   // O 1º <span> guarda o texto CRU (os handlers de âncora/arrasto leem o textContent dele):
   // a estimativa vira um <i> dentro dele e o tempo real entra por ::before (fora do texto)
   const tpSpan = (t) => {
@@ -10803,6 +11166,7 @@ function h2SecPlano(D) {
   const firsts = h2WkFirstWeeks();
   let estRows = [], estFac = null, estRitmo = null;
   try { estRows = h2EstRows(); estFac = h2EstFactor(estRows); estRitmo = h2Ritmo(); } catch {}
+  const ctx = { D, dup: new Set(estRows.filter(r => r.rec).map(r => r.tag)) }; // uma vez por render, não uma por semana
   const rows = H2_WEEKPLAN.map(x => {
     const w = D['wkw_' + x.n] != null ? D['wkw_' + x.n] : x.w;
     const d = D['wkd_' + x.n] != null ? D['wkd_' + x.n] : x.d;
@@ -10837,7 +11201,7 @@ function h2SecPlano(D) {
     return `<tr data-h2wk="${x.n}" style="${rowStyle}">
       <td class="mono" style="text-align:center;color:var(--text);font-weight:600">${x.n}</td>
       <td style="white-space:nowrap"><input class="h2-ta" data-h2key="wkd_${x.n}" aria-label="Datas da semana ${x.n}" value="${escapeHtml(d)}" style="min-height:0;padding:7px 9px;width:112px;font:600 11.5px var(--h2-mono)">${isNow ? '<div style="margin-top:5px"><span class="h2-badge" style="' + h2Badge(H2_TOK.purple) + '">agora</span></div>' : ''}</td>
-      <td style="min-width:280px"><div class="wk-dates-inline">${escapeHtml(d)}${isNow ? ' · agora' : ''}</div>${h2WkTopicsHtml(w, x.n)}${itemsHtml}<div data-wkload="${x.n}">${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}</div><label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
+      <td style="min-width:280px"><div class="wk-dates-inline">${escapeHtml(d)}${isNow ? ' · agora' : ''}</div>${h2WkTopicsHtml(w, x.n, ctx)}${itemsHtml}<div data-wkload="${x.n}">${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}</div><label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
         ? `<div class="wk-ai-note">${escapeHtml(D['wknote_' + x.n])} <button type="button" class="wk-note-btn" data-wknote="${x.n}" title="Reescrever a nota">↻</button></div>`
         : (isDone ? `<div style="margin-top:6px"><button type="button" class="wk-note-btn" data-wknote="${x.n}">✎ nota da semana</button></div>` : '')}</td>
       <td style="white-space:nowrap"><button data-h2wkt="${x.n}" title="Clique para trocar o tipo" style="${h2Badge(tok)};cursor:pointer;font-family:inherit">${escapeHtml(t)}</button></td>
@@ -11579,7 +11943,7 @@ function bindH2Plano(c) {
   if (add) add.addEventListener('click', () => {
     const D = loadH2();
     const items = h2WkItemsArr(D);
-    const id = 'i' + (items.reduce((m, it) => Math.max(m, parseInt(String(it.id).slice(1)) || 0), 0) + 1);
+    const id = 'i' + genId();
     D.h2WkItems = items.concat([{ id, text: '', rec: 'first', draft: true }]); // draft: vive no card até confirmar
     saveH2(D); rerender();
     const inp = c.querySelector('[data-h2itext="' + id + '"]');
@@ -12161,9 +12525,7 @@ if (typeof renderParei === 'function') { try { renderParei(); } catch {} } // "o
 checkNewRecords(true); // semeia a base dos recordes (silencioso)
 if (!h2IsOwner()) { const st = document.querySelector('[data-panel="semestre"]'); if (st) st.style.display = 'none'; }
 restoreTimerState();
-// Sessão creditada em silêncio no boot (venceu com o app fechado, ou pausada de outro dia)
-// deixa state.durationMs com a duração DELA: seletor, pílulas e "Iniciar N min" acompanham.
-try { durationValue.textContent = String(Math.round(state.durationMs / 60000)); d2SyncDuration(); } catch {}
+setTimeout(conciliarFim, 20000); // Firebase que não carregou (sem rede no boot): não segura o crédito para sempre
 
 // ===== Virada de dia com o app ABERTO =====
 // O app desktop vive 24/7 na bandeja e a página nunca recarrega — a regra
@@ -12179,9 +12541,7 @@ function checkDayRollover() {
   const hoje = dateKey(new Date());
   if (hoje === _dayRollKey) return false;
   _dayRollKey = hoje;
-  if (state.running && state.paused) {
-    finishSession(false, { suppressAlert: true, at: state.sessionId || state.startedAt });
-  }
+  if (state.running && state.paused) adiarFim('virada'); // confere: pode ter sido retomada no outro aparelho
   try { renderToday(); } catch {}
   try { if (typeof renderHistory === 'function') renderHistory(); } catch {}
   try { if (typeof updateDisplay === 'function') updateDisplay(); } catch {}
@@ -12195,6 +12555,16 @@ function checkDayRollover() {
   try { if (typeof renderH2 === 'function' && $('#semestre-panel') && $('#semestre-panel').classList.contains('active') && !isEditingField()) renderH2(); } catch {}
   return true;
 }
+// Recarga (versão nova, casca, F5): aba, rolagem e texto digitado e não salvo voltam como estavam
+const _digitados = new Set();
+document.addEventListener('input', (ev) => { const el = ev.target; if (el && el.id && el.matches('input[type="text"], input:not([type]), textarea') && el.closest('.container')) _digitados.add(el.id); });
+window.addEventListener('pagehide', () => {
+  try {
+    const campos = {};
+    for (const id of _digitados) { const el = document.getElementById(id); if (el && el.value.trim() && (id !== 'pareiIn' || window._pareiDirty)) campos[id] = el.value; }
+    sessionStorage.setItem('timerRecarga', JSON.stringify({ t: Date.now(), aba: (document.querySelector('.tab.active') || { dataset: {} }).dataset.panel, y: window.scrollY, campos }));
+  } catch {}
+});
 setInterval(checkDayRollover, 60000); // pega a meia-noite e também o acordar do PC
 
 // ===== Teclado: janelas por cima do app e clicáveis que não são <button> =====
@@ -12258,6 +12628,29 @@ document.addEventListener('keydown', (e) => {
     if (qs > 0 && !state.running) {
       setDurationMinutes(qs);
       startBtn.click();
+    }
+    // consumido: sem isto uma recarga com ?quickstart na URL iniciava OUTRA sessão sozinha
+    if (tab || qs) history.replaceState(null, '', location.pathname);
+  } catch {}
+  try {
+    const r = JSON.parse(sessionStorage.getItem('timerRecarga') || 'null');
+    sessionStorage.removeItem('timerRecarga');
+    if (r && Date.now() - r.t < 60000) {
+      const tb = r.aba && r.aba !== 'timer' && document.querySelector('.tab[data-panel="' + r.aba + '"]');
+      if (tb && tb.style.display !== 'none') tb.click();
+      // o render que segue o 1º pull refaz os campos da aba: o applyServerSnapshot chama de novo, até o 1º toque/tecla
+      let campos = r.campos || {};
+      window._voltaRascunho = () => {
+        for (const id in campos) {
+          const el = document.getElementById(id);
+          if (!el || el.value) continue;
+          el.value = campos[id]; _digitados.add(id);
+          if (id === 'pareiIn') { delete campos[id]; el.dispatchEvent(new Event('change', { bubbles: true })); } // valor posto por script não dispara change sozinho
+        }
+      };
+      for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { campos = {}; }, { capture: true, once: true });
+      window._voltaRascunho();
+      if (r.y) requestAnimationFrame(() => window.scrollTo(0, r.y));
     }
   } catch {}
 })();

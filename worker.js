@@ -817,28 +817,42 @@ async function serverStamp(env, uid) {
 // vai só o que mudou desde o carimbo (o cliente trata chave ausente como "sem novidade"); o mapa
 // _stamps vai SEMPRE inteiro. Janela de 60s de sobreposição: push no mesmo segundo do
 // serverStamp não cai no vão (o dedupe do cliente absorve o reenvio).
-// clientStamps (só no push): blob versionado em que o servidor está à frente do cliente vai
-// junto mesmo sendo antigo — cura aparelho que perdeu um apply e escrita direta no D1.
-async function loadFullSnapshot(env, uid, sinceSessions = 0, clientStamps = null) {
+// enviado (só no push) = o `settings` que o cliente acabou de mandar. No parcial:
+//  - o que ficou gravado IGUAL ao que ele mandou não volta; vai só o nome, em `iguais`;
+//  - blob versionado RECUSADO (o que está gravado difere do que ele mandou) volta sempre, mesmo
+//    antigo: é com ele que o app junta as duas edições;
+//  - blob em que o servidor está à frente do carimbo do cliente também volta mesmo antigo: cura
+//    aparelho que perdeu um apply e escrita direta no D1.
+async function loadFullSnapshot(env, uid, sinceSessions = 0, enviado = null) {
   const partial = Number(sinceSessions) > 0;
+  const clientStamps = (enviado && enviado._stamps && typeof enviado._stamps === 'object') ? enviado._stamps : null;
   const sessionsQ = partial
     ? env.DB.prepare('SELECT date, category, subcategory, duration_ms, started_at FROM sessions WHERE uid = ? AND created_at >= ? ORDER BY started_at ASC').bind(uid, Number(sinceSessions) - 60000)
     : env.DB.prepare('SELECT date, category, subcategory, duration_ms, started_at FROM sessions WHERE uid = ? ORDER BY started_at ASC').bind(uid);
-  const [sessions, categories, settings, stamp] = await Promise.all([
-    sessionsQ.all(),
-    env.DB.prepare('SELECT name FROM categories WHERE uid = ? ORDER BY position ASC, name ASC').bind(uid).all(),
-    env.DB.prepare('SELECT key, value, stamp, updated_at FROM settings WHERE uid = ?').bind(uid).all(),
-    serverStamp(env, uid),
+  // batch = uma transação só, e o carimbo sai das MESMAS linhas que vão na resposta. Lidos soltos,
+  // uma gravação no meio dava ao aparelho o carimbo novo sem o dado, e o pull seguinte já
+  // respondia "unchanged": a edição do outro aparelho sumia até a próxima gravação.
+  const [sessions, categories, settings] = await env.DB.batch([
+    sessionsQ,
+    env.DB.prepare('SELECT name FROM categories WHERE uid = ? ORDER BY position ASC, name ASC').bind(uid),
+    env.DB.prepare('SELECT key, value, stamp, updated_at FROM settings WHERE uid = ?').bind(uid),
   ]);
+  let stamp = 0;
   const { sessions: sessionsObj, history } = buildSnapshot(sessions.results || []);
   const settingsObj = {};
-  const derivedStamps = {};
+  const derivedStamps = {}, iguais = [];
   for (const s of (settings.results || [])) {
+    stamp = Math.max(stamp, Number(s.updated_at) || 0); // a sentinela _sess conta
     if (s.key[0] === '_') continue; // internos do servidor (_stamps legado, _ai_<dia>, _sess)
     const versionado = VERSIONED_BLOBS.has(s.key);
     if (versionado) derivedStamps[s.key] = Number(s.stamp) || 0;
-    if (partial && s.key !== 'activeTimer' && Number(s.updated_at || 0) < Number(sinceSessions) - 60000
-      && !(versionado && clientStamps && derivedStamps[s.key] > (Number(clientStamps[s.key]) || 0))) continue;
+    if (partial && s.key !== 'activeTimer') {
+      const mandou = enviado && Object.hasOwn(enviado, s.key) ? JSON.stringify(enviado[s.key]) : null;
+      if (mandou === s.value) { iguais.push(s.key); continue; }
+      const mudou = Number(s.updated_at || 0) >= Number(sinceSessions) - 60000;
+      const aFrente = versionado && clientStamps && derivedStamps[s.key] > (Number(clientStamps[s.key]) || 0);
+      if (!mudou && !aFrente && !(versionado && mandou !== null)) continue;
+    }
     let value; try { value = JSON.parse(s.value); } catch { value = s.value; }
     // activeTimer fóssil (>24h sem escrita — beacon de "parei" perdido no fechamento)
     // não entra no snapshot: sem isto, devices novos adotavam uma sessão fantasma eterna.
@@ -855,6 +869,7 @@ async function loadFullSnapshot(env, uid, sinceSessions = 0, clientStamps = null
     serverStamp: stamp,
     serverTime: Date.now(),
     ...(partial ? { partial: true } : {}),
+    ...(enviado ? { iguais } : {}),
   };
 }
 
@@ -1057,7 +1072,6 @@ async function apiBulkSync(request, env, uid) {
   // lastServerStamp dele): era o maior payload do app — todo push ecoava o histórico
   // inteiro de volta. O merge aditivo do cliente torna o parcial seguro.
   const sinceSessions = Number(body.sinceSessions) || 0;
-  const clientStamps = (settings && settings._stamps && typeof settings._stamps === 'object') ? settings._stamps : null;
-  const snap = await loadFullSnapshot(env, uid, sinceSessions, clientStamps);
+  const snap = await loadFullSnapshot(env, uid, sinceSessions, settings);
   return json(snap);
 }

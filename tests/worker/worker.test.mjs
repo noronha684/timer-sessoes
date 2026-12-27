@@ -70,6 +70,15 @@ await t('api-8 push sem novidade responde < 2 KB, com _stamps inteiro', async ()
 await t('api-8 [guarda] cliente atrás no carimbo recebe o blob mesmo antigo', async () => { const w = await makeWorld(); blobs(w); const r = await push(w, { _stamps: { h2Plan: 9, tasks: 4 }, h2Plan: { velho: 1 } }, { sinceSessions: Date.now() - 5000 }); return !!(r.json.settings.h2Plan && r.json.settings.h2Plan.p === 1); });
 await t('api-8 [guarda] aparelho novo recebe tudo', async () => { const w = await makeWorld(); blobs(w); const r = await w.call('GET', '/api/snapshot'); return r.json.settings.segments.a.length === 110000 && r.json.settings.h2Plan.p === 1; });
 await t('api-8 [guarda] pull com mudança traz o que mudou', async () => { const w = await makeWorld(); blobs(w); const since = Date.now() - 5000; setS(w, 'h2Plan', { p: 2 }, Date.now(), 11); const r = await w.call('GET', '/api/snapshot?since=' + since); return r.json.settings.h2Plan.p === 2; });
+await t('sync: carimbo igual ao do servidor é recusado e o doc do servidor volta, mesmo antigo', async () => { const w = await makeWorld(); blobs(w); const r = await push(w, { _stamps: { h2Plan: 10 }, h2Plan: { meu: 1 } }, { sinceSessions: Date.now() - 5000 }); return getS(w, 'h2Plan').p === 1 && !!r.json.settings.h2Plan && r.json.settings.h2Plan.p === 1 && !r.json.iguais.length; });
+await t('sync: aceito não volta, só o nome dele em iguais', async () => { const w = await makeWorld(); blobs(w); const r = await push(w, { _stamps: { h2Plan: 11 }, h2Plan: { meu: 1 }, segments: { b: 1 } }, { sinceSessions: Date.now() - 5000 }); return getS(w, 'h2Plan').meu === 1 && r.json.settings._stamps.h2Plan === 11 && !('h2Plan' in r.json.settings) && r.json.iguais.sort().join() === 'h2Plan,segments'; });
+await t('sync: gravação de outro aparelho no meio da leitura não vira carimbo sem o dado', async () => {
+  const w = await makeWorld(); blobs(w); const T = Date.now(), prep = w.env.DB.prepare; let entrou = false;
+  w.env.DB.prepare = (sql) => { if (/MAX\(updated_at\)/.test(sql) && !entrou) { entrou = true; setS(w, 'h2Plan', { p: 2 }, T, 11); } return prep(sql); };
+  const r = await w.call('GET', '/api/snapshot'); const j = r.json; w.env.DB.prepare = prep; setS(w, 'h2Plan', { p: 2 }, T, 11);
+  const b = await w.call('GET', '/api/snapshot?since=' + j.serverStamp);
+  return j.settings.h2Plan.p === 2 || (!b.json.unchanged && b.json.settings.h2Plan.p === 2);
+});
 // ---- api-6
 const ask = (w) => w.call('POST', '/api/suggest-week', { body: { task: 'x', today: '2027-01-04', weeks: Array.from({ length: 52 }, (_, i) => ({ n: i + 1, s: '2027-01-04', e: '2027-01-08', w: 'a' })) } });
 const okAI = (w, week) => w.jres({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ week, reason: 'r' }) }] });

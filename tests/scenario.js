@@ -488,22 +488,22 @@
                 const antes = JSON.stringify(loadSessions());
                 localStorage.removeItem('timerStopTombstone');
                 localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: agora - 3 * 3600000, totalElapsedMs: 0, durationMs: 50 * 60000, category: 'Trabalho', sessionId: agora - 3 * 3600000, owner: 'outro-device' }));
-                restoreTimerState();
+                restoreTimerState(); resolverFim(true);
                 t('restore: espelho vencido não credita nem publica parada', JSON.stringify(loadSessions()) === antes && !state.running && !loadStopTombstone());
                 const sid = new Date(2027, 1, 9, 17, 0).getTime();
                 localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: true, startedAt: sid + 30 * 60000, totalElapsedMs: 18 * 60000, durationMs: 50 * 60000, category: 'Trabalho', sessionId: sid }));
-                restoreTimerState();
+                restoreTimerState(); resolverFim(true);
                 const s9 = (loadSessions()['2027-02-09'] || []).filter((x) => x.durationMs === 18 * 60000);
                 t('restore: pausada de outro dia fecha com at = início da sessão', s9.length === 1 && s9[0].at === sid && !state.running);
                 // quem credita é o ÚLTIMO condutor: espelho que retomou por gesto e dono re-adotado creditam
                 const nS = () => Object.values(loadSessions()).reduce((a, l) => a + l.length, 0);
                 let n0 = nS();
                 localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: agora - 3 * 3600000, totalElapsedMs: 0, durationMs: 50 * 60000, category: 'Trabalho', sessionId: agora - 3 * 3600000 - 7, owner: 'outro-device', local: true }));
-                restoreTimerState();
+                restoreTimerState(); resolverFim(true);
                 const credEspelho = nS() === n0 + 1;
                 n0 = nS();
                 localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: agora - 4 * 3600000, totalElapsedMs: 0, durationMs: 50 * 60000, category: 'Trabalho', sessionId: agora - 4 * 3600000, owner: DEVICE_ID }));
-                restoreTimerState();
+                restoreTimerState(); resolverFim(true);
                 t('restore: espelho que conduziu e dono re-adotado creditam a sessão vencida', credEspelho && nS() === n0 + 1 && !state.running);
                 // toda gravação com at explícito sobe a geração, mesmo à frente do cursor
                 const g1 = sessionCursorGen;
@@ -1163,9 +1163,14 @@
                     const sid5 = new Date(2026, 11, 31, 23, 50).getTime();
                     at('2027-01-01T00:55:00');
                     localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: sid5, totalElapsedMs: 0, durationMs: 60 * 60000, category: 'Trabalho', sessionId: sid5 }));
-                    restoreTimerState();
+                    restoreTimerState(); resolverFim(true); document.getElementById('dismissAlert').click();
                     const h5 = loadHistory(), s5 = (loadSessions()['2027-01-01'] || [])[0];
                     t('virada-5: sessão 23:50→00:50 vai inteira para o dia em que termina', !state.running && !h5['2026-12-31'] && (h5['2027-01-01'] || {}).Trabalho === 60 * 60000 && !!s5 && s5.at === sid5 + 60 * 60000);
+                    // o aviso diz a hora em que acabou, não a hora em que o app soube
+                    const kSom = document.getElementById('soundOn').checked, tocou = []; const ps = playSound; document.getElementById('soundOn').checked = true; playSound = () => tocou.push(1);
+                    triggerAlert('CFA', 3600000, Date.now() - 35 * 60000); const txt = document.getElementById('alertTime').textContent, mudo = !tocou.length;
+                    triggerAlert('CFA', 3600000, Date.now()); playSound = ps; document.getElementById('soundOn').checked = kSom; document.getElementById('dismissAlert').click();
+                    t('aviso atrasado: hora real do fim e sem som', /às 00:20 · há 35 min/.test(txt) && mudo && tocou.length === 1);
                   } finally {
                     pushToCloud = realPush5; lastPushedSessionAt = kCur; state.category = kCat;
                     const b5 = (k, v) => { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); };

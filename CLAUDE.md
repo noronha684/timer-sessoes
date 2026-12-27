@@ -26,7 +26,7 @@ wrangler deploy                        # app  → timer.gnoronha.app
 wrangler deploy -c wrangler.api.jsonc  # API  (só quando mexer no worker.js)
 ```
 - O GitHub **não deploya** nada (o Workers Builds foi desconectado). GitHub = backup do código.
-- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v178** em 26/dez/2026).
+- **Ao mudar o app, SEMPRE bumpar `CACHE_NAME`** em `public/service-worker.js` (é stale-while-revalidate + auto-reload). Versão atual: a que estiver em `CACHE_NAME` (**v179** em 27/dez/2026). A versão mora em DOIS lugares: `CACHE_NAME` e `APP_VERSION` no `index.html`; o smoke falha se divergirem.
 - O SW tem um **cache permanente `CDN_CACHE`** (fontes + Firebase SDK) que sobrevive a bumps — NÃO apagá-lo no activate (era isso que causava primeira abertura de 3–5 min pós-deploy: re-download de 3 CDNs com DNS de roteador ruim). Imutáveis (woff2/firebasejs) = cache-first puro; CSS do Google Fonts = stale-while-revalidate em modo CORS (opaque nunca entra). **Se mudar a versão do firebasejs no index.html, atualizar `FIREBASEJS_VER` no service-worker.js** (poda das versões velhas no activate).
 - Segredos da API (todos já setados; `wrangler deploy` preserva): `WHOOP_CLIENT_SECRET`, `ANTHROPIC_API_KEY` (usado pelo `/api/suggest-week`; sem ele o endpoint responde 501) e `OWNER_UID` (trava a API ao uid do dono — outros uids levam 403). `wrangler secret put <NOME> -c wrangler.api.jsonc`.
 - Rollback rápido da API: `wrangler rollback -c wrangler.api.jsonc`.
@@ -54,6 +54,7 @@ wrangler deploy -c wrangler.api.jsonc  # API  (só quando mexer no worker.js)
 - **Tarefas ⊂ Plano (fusão jul/2026)**: não existe mais Hoje / A fazer / Concluídas — o card Tarefas é entrada única (nº de semana opcional; sem nº o `/api/suggest-week` sugere) + checklist da semana corrente (itens `wkit_<id>_<n>` no blob h2Plan). Pendências antigas no blob `tasks` **não migram sozinhas**: seção "Soltas do sistema antigo" com migração manual (dedupe por texto, categoria vira prefixo `[cat]`, uma escrita por blob). **Nunca reintroduzir migração automática em render** — roda dentro do apply do sync (push não agendado) e duplica itens quando o blob ressuscita por LWW.
 
 ## Sync (reescrito jul/2026 — blobs versionados)
+> A v179 mudou partes deste modelo (merge por chave, envio enxuto, fim de sessão conferido): ver a seção **Versão 2027 (v179)**.
 - **Modelo:** cada blob deletável (tasks, events, weekPlan, goals, alarms, h2Plan, target) sincroniza por **last-writer-wins com carimbo LÓGICO (Lamport)** guardado em `timerStamps` + `timerStampClock`. `stampBlob()` gera valor sempre > tudo já visto (robusto a clock skew). No pull, `applyServerSnapshot` só aplica o blob do servidor se `srvStamps[name] > blobStamps[name]`. Exclusão propaga (o blob inteiro do último editor ganha). **Categorias, subcategorias, sono, segmentos, sessões = merge aditivo/união** (não versionados). História preserva dias legacy.
 - **Push:** `sessionsDelta()` (só sessões com `at > lastPushedSessionAt`, não o histórico inteiro) + `settings._stamps`. **Pull:** `?since=lastServerStamp` → worker responde `{unchanged}` quando nada mudou. Flush no fechamento = `beaconPush()` (fetch keepalive síncrono com `_lastIdToken` em cache).
 - **serverStamp** (worker) = `MAX(settings.updated_at)` só (relógio do servidor; NÃO usa `started_at` do cliente, que pode vir do futuro).
@@ -181,6 +182,35 @@ Quatro telas do canvas (timer pronto, sessão rodando, plano de hoje, plano sema
 - **Ciladas que saíram da revisão:** (1) `scrollIntoView` numa `<tr>` dentro de moldura com `overflow-x` rola a moldura também (a coluna fixa cobria 14 px) e `block: 'center'` esconde o topo de linha mais alta que a tela: rolar a PÁGINA com `window.scrollTo` pelo topo do alvo. (2) `restoreTimerState` tem dois retornos antecipados (sessão vencida com o app fechado, pausada de outro dia) que deixam `state.durationMs` com a duração DELA sem atualizar seletor/pílulas/botão: o boot ressincroniza logo depois da chamada. (3) Etiqueta repetida em 2+ linhas mostra real 0 também no AGORA e nos segmentos (regra do `h2DupTags`).
 - **Não conferido:** casca Electron e aparelho real (tudo em Chrome headless). **Ficou igual ao HEAD, fora do escopo:** estouro horizontal da aba Plano em 320–460 px causado por `#earnDt`/`#earnAdd` do tracker; cabeçalho da tabela do plano em outra fonte no convidado (`--h2-mono` só existe em `.h2-content`).
 - Smoke: 207 cenários (prefixos `d2:`, `d2 sessão:`, `d2 hoje:`, `d2 semana:`).
+
+## Versão 2027 (27/dez/26, SW v179 + API)
+Auditoria da v178 em 12 frentes, correções em paralelo e revisão adversarial. **Esta versão mexe na API: publicar os dois** (`wrangler deploy` e `wrangler deploy -c wrangler.api.jsonc`), em qualquer ordem (testado: app novo com API antiga e vice-versa).
+
+**Sincronização**
+- **Merge por chave de 3 vias** em `h2Plan` e `events` (`BLOB3`, `b3Base/b3SetBase/b3Rebase/merge3`): a base é a última versão que o servidor confirmou. Antes, o último a gravar apagava a edição do outro aparelho. Os demais blobs versionados seguem por carimbo.
+- **Envio enxuto** (`enxugarPayload`, `srvVisto` em `timerSrvVisto`): só vai o que o servidor ainda não tem; envio completo uma vez por dia. Motivo: o corpo passava do limite de 64 KB do `keepalive` e o flush no fechamento sempre falhava. `beaconPush` não passa de 60 KB.
+- **`iguais`** na resposta do push é a confirmação EXPLÍCITA de que o servidor já tem aquele valor. "Não voltou no eco" não quer dizer aceito (a API antiga não manda `iguais`). Blob versionado recusado sempre volta no eco.
+- **Pendência única** (`envio`, `envioPende`, `repetePendente`): falha de rede fica pendente, repete e aparece no painel da conta ("Envio pendente") e no ponto do chip.
+- **Fim de sessão conferido** (`adiarFim/conciliarFim/resolverFim`): sessão que venceu com o app parado espera o servidor antes de creditar (outro aparelho pode ter parado ou pausado). Teste que chama `restoreTimerState()` precisa de `resolverFim(true)` em seguida.
+- API: `loadFullSnapshot` lê tudo num `env.DB.batch` só, e o `serverStamp` sai das mesmas linhas.
+- **Atualização do app** (`swHoraBoa/swTenta`): versão nova não recarrega com sessão rodando nem com texto pela metade; espera a tela ser escondida e devolve aba e rascunho.
+
+**Regras e telas**
+- Sessão que cruza a meia-noite conta inteira no dia em que TERMINA, inclusive no streak.
+- Folga (`diaLivre`) não quebra o streak. A agenda-modelo é dado da conta (`agendaModelo`), não constante no código: o repositório é público.
+- Sessão manual: etiqueta do plano, teto de 600 min, `at` único por (hora, categoria), que é a chave do servidor.
+- Áreas seguras do iPhone (`--sat/--sab/--sal/--sar`) no FIM do `<style>`; fora do iPhone valem 0. `apple-touch-icon.png` é opaco. O iOS lê ícone e viewport só ao instalar.
+
+**Testes** (rodar todos antes de publicar)
+```bash
+node tests/smoke.js                          # app em Chrome headless
+node --no-warnings tests/worker/worker.test.mjs # API contra SQLite
+node --no-warnings tests/duo/roda.js         # dois aparelhos, app e API reais (--jobs 3)
+node --no-warnings tests/duo/fuzz.js         # três aparelhos, ordem aleatória
+```
+`schema.sql` é o esquema completo do D1; `migrations/restaurar.mjs` gera a restauração a partir do backup.
+
+**Fora desta versão:** apagar sessão, aviso push com o app fechado, login do Google no app instalado do iPhone (usar e-mail e senha), casca 1.0.11.
 
 ## Pendências conhecidas
 - Ativar **Email/Password** no console do Firebase (Google já funciona): Authentication → Sign-in method → Email/Password → Enable. (Único item não-código da rodada de 31/jul.)

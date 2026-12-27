@@ -1743,7 +1743,7 @@ window.firebaseConfig = {
   /* Tipografia/estrutura das seções H2 — editorial (serif nos títulos, mono nos dados) */
   .h2-sec { max-width: 760px; margin: 0 auto; }
   .h2-eyebrow { font: 600 10px/1 var(--h2-mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--text-subtle); }
-  .h2-h1 { font-family: var(--h2-serif); font-size: 26px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; color: var(--text); margin: 11px 0 0; }
+  .h2-h1 { text-align: left; font-family: var(--h2-serif); font-size: 26px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.15; color: var(--text); margin: 11px 0 0; }
   .h2-lead { font-size: 13.5px; color: var(--text-muted); margin: 11px 0 0; line-height: 1.6; max-width: 68ch; }
   .h2-card {
     background: var(--card); border: 1px solid var(--border); border-radius: 14px;
@@ -1897,11 +1897,6 @@ window.firebaseConfig = {
     background: var(--card-elev); border: 1px solid var(--border);
     font-size: 10px; font-weight: 600; color: var(--text-muted); letter-spacing: 0;
   }
-  .goals-tasks-hint {
-    margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);
-    font-size: 12px; color: var(--text-subtle); text-align: center;
-  }
-  .goals-tasks-hint b { color: var(--accent); font-weight: 600; }
   .dp-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 12px; }
   .dp-title { font-size: 14px; font-weight: 600; color: var(--text); }
   .dp-progress { font-size: 12px; font-weight: 600; color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -2510,7 +2505,6 @@ window.firebaseConfig = {
     background: transparent; border: none; border-radius: 0; box-shadow: none;
     padding-left: 0; padding-right: 0; border-top: 1px solid var(--hairline);
   }
-  .goals-tasks-hint { background: transparent; border: none; padding-left: 0; }
 
   /* Botões de adicionar: de caixa tracejada para link sublinhado (linguagem do design) */
   .goals-add-btn, .manual-session-btn, .h2-add-btn {
@@ -2912,7 +2906,7 @@ window.firebaseConfig = {
     .d2-idle .d2-now-title { min-height: 0; -webkit-line-clamp: 2; }
     .d2-idle .d2-now-empty { min-height: 49px; } /* título de 1 linha + respiro + linha do real */
   }
-  @media (max-height: 720px) {
+  @media (max-height: 730px) {
     #focusIdle.d2-idle > .d2-stack { gap: 12px; }
     .d2-idle .d2-now { padding: 12px 16px; gap: 6px; }
     .d2-idle .d2-now-title { font-size: 18px; min-height: 0; -webkit-line-clamp: 1; }
@@ -3076,14 +3070,14 @@ window.firebaseConfig = {
   .d2-load > .wk-load.tight { color: var(--text); }
   .d2-load > .wk-load.over { color: var(--warn); }
   .d2-load > .wk-load > span { white-space: nowrap; }
-  /* Celular: a coluna dos tópicos tem 280px e só um pedaço dela aparece sem arrastar a tabela.
-     A linha de carga encolhe para o pedaço visível: as duas cores, a marca e os números ficam à
-     vista de primeira (o texto quebra em mais linhas). 248px = o que há à esquerda da célula
-     (margem da página 18 + moldura da tabela 15 + colunas Sem. e Datas ~178 + respiro da célula 10)
-     e à direita (19), com folga. Na aba Plano do convidado a coluna Sem. é 15px mais larga. */
-  #weekPlanBlock { --d2-load-off: 264px; }
+  /* Celular: a coluna Datas some e a data vira a primeira linha dos tópicos; a coluna dos
+     tópicos ocupa a tela inteira sem arrastar a tabela (104px = margem 18 + moldura 15 + coluna Sem. + respiros) */
+  .wk-dates-inline { display: none; }
   @media (max-width: 520px) {
-    .d2-load { width: clamp(64px, calc(100vw - var(--d2-load-off, 248px)), 260px); max-width: 100%; }
+    .h2-wkplan th:nth-child(2), .h2-wkplan td:nth-child(2) { display: none; }
+    .h2-wkplan td:nth-child(3) { min-width: calc(100vw - 104px) !important; }
+    .wk-dates-inline { display: block; font: 600 11px/1.4 var(--d2-mono); color: var(--text-muted); margin-bottom: 6px; }
+    .d2-load { max-width: 100%; }
   }
 
   /* ============================================================
@@ -3195,6 +3189,46 @@ window.firebaseConfig = {
     .xp-pop { animation: none !important; }
   }
   /* <<< 2027:interacao */
+
+  /* >>> 2027:celular */
+  .new-cat-input { min-width: 0; }
+  #earnTrackerCard .todo-add-row { flex-wrap: wrap; }
+  #earnAdd { flex: 0 0 auto; white-space: nowrap; }
+  @media (max-width: 480px) {
+    /* calendário do mês: célula de altura fixa; mostra só o que cabe inteiro, o resto vira "+N" */
+    .cal-cell { aspect-ratio: auto; height: 84px; }
+    .cal-events { min-height: 0; gap: 1px; }
+    .cal-cell .ev-recur-badge, .cal-cell .cal-event b { display: none; }
+    .cal-cell .cal-event { padding: 1px 2px; }
+    .cal-events > *, .cal-holiday, .cal-dots { flex: 0 0 auto; }
+    .tabs { gap: 10px; }
+    .tab { font-size: 13.5px; }
+  }
+  /* pista de que a faixa continua: some no fim da rolagem (classes ligadas por pistaFaixa) */
+  .tabs.mais-dir, .h2-subnav.mais-dir { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+  .tabs.mais-esq, .h2-subnav.mais-esq { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
+  .tabs.mais-esq.mais-dir, .h2-subnav.mais-esq.mais-dir { -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent); }
+  @media (max-width: 640px) {
+    #h2Content .h2-table td:first-child, #h2Content .h2-table th:first-child { max-width: 34vw; white-space: normal !important; }
+    #h2Content .h2-table.fit { min-width: 0; }
+  }
+  #chart.month, #chartLabels.month { gap: 2px; }
+  @media (max-width: 420px) {
+    .chart-header { gap: 10px; align-items: center; }
+    .chart-title-wrap { min-width: 0; flex: 1 1 auto; }
+    #chartTitle { letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .chart-total { font-size: 26px; white-space: nowrap; flex: 0 0 auto; }
+  }
+  @media (hover: none) { .wk-anchor-btn { padding: 8px 6px; margin: -8px -4px -8px auto; } }
+  @media (pointer: coarse) {
+    .earn-chk { padding: 9px 3px; margin: -9px -3px; }
+    .earn-del { padding: 8px 10px; margin: -8px -10px; }
+  }
+  .today-title { flex-wrap: wrap; gap: 6px 8px; }
+  .today-title .streak-badge { max-width: 100%; }
+  .today-title #streakBadge { white-space: nowrap; }
+  .goals-card .goals-header, .burndown-card .goals-header, .goals-card .goals-body, .burndown-card .goals-body { padding-left: 0; padding-right: 0; }
+  /* <<< 2027:celular */
 
   /* >>> 2027:sync */
   /* <<< 2027:sync */
@@ -3396,7 +3430,6 @@ window.firebaseConfig = {
         <div id="goalsList"></div>
         <button class="goals-add-btn" id="addGoalBtn">+ Meta de horas por categoria</button>
 
-        <div class="goals-tasks-hint">Suas tarefas agora ficam na aba <b>Plano</b>.</div>
       </div>
     </div>
 
@@ -3432,14 +3465,14 @@ window.firebaseConfig = {
   </div>
 
   <div class="panel" id="history-panel">
+    <div class="hm-card" id="heatmapCard"></div>
+
+    <div class="hm-card" id="weeklyEvoCard"></div>
+
     <div class="range-tabs">
       <button class="range-tab active" data-range="7">7 dias</button>
       <button class="range-tab" data-range="month">Mês</button>
     </div>
-
-    <div class="hm-card" id="heatmapCard"></div>
-
-    <div class="hm-card" id="weeklyEvoCard"></div>
 
     <div class="chart-card">
       <div class="chart-header">
@@ -3646,12 +3679,12 @@ window.firebaseConfig = {
     </div>
     <label class="goal-form-label" for="manualMinutesInput">Duração (minutos)</label>
     <input type="number" class="new-cat-input" id="manualMinutesInput" placeholder="ex: 50" min="1" max="600" inputmode="numeric" style="width:100%; margin-bottom:14px;">
-    <div style="display:flex; gap:10px; margin-bottom:16px;">
-      <div style="flex:1;">
+    <div style="display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+      <div style="flex:1 1 160px; min-width:0;">
         <label class="goal-form-label" for="manualDateInput">Data</label>
         <input type="date" class="new-cat-input" id="manualDateInput" style="width:100%;">
       </div>
-      <div style="flex:1;">
+      <div style="flex:1 1 120px; min-width:0;">
         <label class="goal-form-label" for="manualTimeInput">Horário</label>
         <input type="time" class="new-cat-input" id="manualTimeInput" style="width:100%;">
       </div>
@@ -3903,6 +3936,23 @@ function syncPip() {
   miniRingProgress.style.strokeDashoffset = (MINI_RING_CIRC * (1 - ratio)).toFixed(2);
 }
 
+// Traz o item ativo para o meio da faixa rolável (só a FAIXA rola; scrollIntoView rolaria a página)
+function centraNaFaixa(box, item) {
+  if (!box || !item || box.scrollWidth <= box.clientWidth + 1) return;
+  const b = box.getBoundingClientRect(), i = item.getBoundingClientRect();
+  if (i.width) box.scrollLeft += (i.left - b.left) - (b.width - i.width) / 2;
+}
+function pistaFaixa(box) {
+  if (!box) return;
+  const max = box.scrollWidth - box.clientWidth;
+  box.classList.toggle('mais-dir', max > 4 && box.scrollLeft < max - 4);
+  box.classList.toggle('mais-esq', max > 4 && box.scrollLeft > 4);
+}
+function pistasFaixas() { pistaFaixa(document.querySelector('.tabs')); pistaFaixa(document.getElementById('h2Subnav')); }
+document.querySelector('.tabs').addEventListener('scroll', (e) => pistaFaixa(e.currentTarget), { passive: true });
+document.getElementById('h2Subnav').addEventListener('scroll', (e) => pistaFaixa(e.currentTarget), { passive: true });
+window.addEventListener('resize', pistasFaixas);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(pistasFaixas);
 document.querySelectorAll('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -3924,7 +3974,9 @@ document.querySelectorAll('.tab').forEach(tab => {
     if (tab.dataset.panel === 'history') renderHistory();
     if (tab.dataset.panel === 'agenda') renderAgenda();
     if (tab.dataset.panel === 'cal') renderCalendar();
-    if (tab.dataset.panel === 'semestre') renderH2();
+    if (tab.dataset.panel === 'semestre') { renderH2(); centraNaFaixa($('#h2Subnav'), $('#h2Subnav .h2-chip.active')); }
+    centraNaFaixa(tabsEl, tab);
+    pistasFaixas();
   });
 });
 
@@ -5681,6 +5733,7 @@ function renderHistory() {
   $('#chartTotal').textContent = total > 0 ? formatDuration(total) : '0min';
 
   // Bars
+  $('#chart').classList.toggle('month', monthMode); $('#chartLabels').classList.toggle('month', monthMode);
   const todayK = dateKey(new Date());
   $('#chart').innerHTML = days.map(d => {
     const ratio = max > 0 ? d.total / max : 0;
@@ -5836,6 +5889,7 @@ async function refreshWhoami() {
       if (typeof renderTagPick === 'function') { try { renderTagPick(); } catch {} }
       const st = document.querySelector('[data-panel="semestre"]');
       if (st) st.style.display = j.owner ? '' : 'none';
+      if (typeof pistasFaixas === 'function') pistasFaixas();
       const pp = document.querySelector('#plano-panel');
       if (typeof renderPlano === 'function' && pp && pp.classList.contains('active')) renderPlano();
     }
@@ -7355,6 +7409,7 @@ function renderCalMonth() {
   const events = loadEvents();
   const planMap = (typeof h2PlanCalEntries === 'function') ? h2PlanCalEntries() : {};
   const todayKey = dateKey(new Date());
+  const estreito = window.matchMedia('(max-width: 480px)').matches;
   const cells = [];
   for (let i = 0; i < 42; i++) {
     const d = new Date(gridStart);
@@ -7365,22 +7420,29 @@ function renderCalMonth() {
     const focusMs = focusTotalForDay(key);
     const sleepMs = sleepForDay(key);
 
-    const evHtml = dayEvents.slice(0, 2).map(e => {
+    const hol = holidayFor(key);
+    const dayPlan = planMap[key] || [];
+    let nEv = 2, nPl = 3;
+    if (estreito) {
+      const vagas = hol ? 2 : 3, tot = dayEvents.length + dayPlan.length;
+      const cabem = tot > vagas ? vagas - 1 : vagas;
+      nEv = Math.min(dayEvents.length, cabem); nPl = Math.max(0, cabem - nEv);
+    }
+    const evHtml = dayEvents.slice(0, nEv).map(e => {
       const col = evCatColor(e.cat);
       const t = e.time ? `<b>${escapeHtml(e.time)}</b> ` : '';
       const r = e.recur ? '<span class="ev-recur-badge">↻</span>' : '';
       return `<div class="cal-event ${e.done ? 'done' : ''}" style="border-left:2px solid ${col};padding-left:4px">${r}${t}${escapeHtml(e.text)}</div>`;
     }).join('');
-    const moreHtml = dayEvents.length > 2 ? `<div class="cal-more">+${dayEvents.length - 2}</div>` : '';
-    const dayPlan = planMap[key] || [];
-    const planHtml = dayPlan.slice(0, 3).map(p =>
+    const moreHtml = !estreito && dayEvents.length > nEv ? `<div class="cal-more">+${dayEvents.length - nEv}</div>` : '';
+    const planHtml = dayPlan.slice(0, nPl).map(p =>
       `<div class="cal-plan${p.done ? ' done' : ''}" data-plan="${p.slug}" data-plann="${p.n}" title="Plano · sem. ${p.n} — arraste pra outro dia da semana">${escapeHtml(p.text)}</div>`).join('');
-    const planMoreHtml = dayPlan.length > 3 ? `<div class="cal-more">+${dayPlan.length - 3} plano</div>` : '';
+    const resto = Math.max(0, dayEvents.length - nEv) + Math.max(0, dayPlan.length - nPl);
+    const planMoreHtml = estreito ? (resto ? `<div class="cal-more">+${resto}</div>` : '') : dayPlan.length > nPl ? `<div class="cal-more">+${dayPlan.length - nPl} plano</div>` : '';
     const dots = [];
     if (focusMs > 0) dots.push('<span class="cal-dot focus"></span>');
     if (sleepMs > 0) dots.push('<span class="cal-dot sleep"></span>');
     const dotsHtml = dots.length ? `<div class="cal-dots">${dots.join('')}</div>` : '';
-    const hol = holidayFor(key);
     const holHtml = hol ? `<div class="cal-holiday" title="${escapeHtml(hol.name)}">${escapeHtml(hol.name)}</div>` : '';
 
     cells.push(`
@@ -8094,8 +8156,8 @@ function renderDeadlineRadar() {
       : { c: 'dl-ok', t: 'em ' + diff + 'd' };
     const attrs = d.key ? `data-dlkey="${d.key}"` : `data-dlevdk="${d.evdk}" data-dlevid="${escapeHtml(d.evid || '')}"`;
     return `<div class="dl-row${d.done ? ' done' : ''}">
-      <button type="button" class="dl-check" role="checkbox" aria-checked="${!!d.done}" aria-label="Concluir: ${escapeHtml(d.text)}" ${attrs}>${d.done ? '✓' : ''}</button>
-      <span class="dl-text">${escapeHtml(d.text)}<span class="dl-src">${escapeHtml(d.src)}</span></span>
+      <button type="button" class="dl-check" role="checkbox" aria-checked="${!!d.done}" aria-label="Concluir: ${escapeHtml(h2TopicSplit(d.text).txt)}" ${attrs}>${d.done ? '✓' : ''}</button>
+      <span class="dl-text">${escapeHtml(h2TopicSplit(d.text).txt)}<span class="dl-src">${escapeHtml(d.src)}</span></span>
       <span class="dl-when ${when.c}">${when.t}</span>
     </div>`;
   }).join('');
@@ -8551,7 +8613,7 @@ function renderPlanToday() {
     <div class="plan-today-big">${formatDuration(doneMsTotal)}${hasPlan ? ` <span class="of">/ ${formatDuration(plannedMs)}</span>` : ''}</div>
     <div class="plan-today-label">${hasPlan ? (complete ? 'meta do dia batida' : 'foco planejado para hoje') : 'feito hoje (sem meta definida)'}</div>
     <div class="plan-bar"><div class="plan-bar-fill ${complete ? 'done' : ''}" style="width:${pct}%"></div></div>
-    <div class="plan-today-cats">${rows}</div>`;
+    ${cats.length === 1 && hasPlan ? '' : `<div class="plan-today-cats">${rows}</div>`}`;
 }
 
 // ===== Tarefas (lista unificada: Hoje + A fazer + Concluídas) =====
@@ -8783,7 +8845,7 @@ function renderDayPlan() {
     const est = lista.reduce((a, e) => a + M.of(e).est, 0), n = lista.length;
     return `<div class="d2-split"${dica ? ` title="${dica}"` : ''}><h3 class="d2-blocks-title">${titulo}</h3>${n ? `<span class="d2-num">${n} ${n === 1 ? 'bloco' : 'blocos'}${est > 0 ? ` · ${h2FmtH(est)} ${est === 1 ? 'estimada' : 'estimadas'}` : ''}</span>` : ''}</div>`;
   };
-  const exec = (() => { const s = execScoreToday(); const w = execWeekAvg(); return (s != null || w != null) ? `<div class="dp-progress d2-num" title="Índice de execução: horas entregues vs alvo + itens do dia (0–100)">${s != null ? 'exec ' + s : ''}${s != null && w != null ? ' · ' : ''}${w != null ? 'sem ' + w : ''}</div>` : ''; })();
+  const exec = (() => { const s = execScoreToday(); const w = execWeekAvg(); return (s != null || w != null) ? `<div class="dp-progress d2-num" title="Índice de execução: horas entregues vs alvo + itens do dia (0–100)">${s != null ? 'execução ' + s : ''}${s != null && w != null ? ' · ' : ''}${w != null ? 'semana ' + w : ''}</div>` : ''; })();
   // A fazer: o que falta nos blocos abertos de HOJE (estimativa menos o real de cada um). Os
   // atrasados têm o total deles no cabeçalho da seção: somar aqui punha "~54h" ao lado de "Meta 8h".
   const todoTxt = M.todoEst ? '~' + h2FmtH(M.todoMs / 3600000) : ((!M.abertos && M.totalN) ? '0h' : '—');
@@ -8806,7 +8868,7 @@ function renderDayPlan() {
     </section>` : ''}
     <section class="d2-dp-sec" data-d2sec="today">
       ${secHead('Hoje', E.today)}
-      ${E.today.length ? `<div class="dp-list">${E.today.map(e => row(e, 'today')).join('')}</div>` : '<div class="dp-empty">Nada puxado pra hoje ainda — traga do pool abaixo, ou arraste no calendário.</div>'}
+      ${E.today.length ? `<div class="dp-list">${E.today.map(e => row(e, 'today')).join('')}</div>` : `<div class="dp-empty">Nada puxado pra hoje ainda.${E.pool.length ? ' Traga da lista "Sem dia nesta semana" abaixo ou arraste no calendário.' : ''}</div>`}
     </section>
     ${proximo ? `<button type="button" class="d2-cta" id="d2DpGo" data-d2go="1" title="${escapeHtml(M.of(proximo).txt)}"${state.running ? ' hidden' : ''}>Iniciar próximo bloco</button>` : ''}
     ${E.pool.length ? `<section class="d2-dp-sec" data-d2sec="pool">
@@ -9428,7 +9490,7 @@ function renderTasks() {
     <div class="h2-note" id="taskAddMsg" style="display:none;margin-top:6px"></div>
     <div class="tasks-sec tasks-sec-gap">
       <div class="tasks-sec-title">${secTitle}${wkItems.length ? ` <span class="tasks-count">${doneWk}/${wkItems.length}</span>` : ''}${secHint ? `<span class="bk-hint">${secHint}</span>` : ''}</div>
-      <div class="dp-list">${wkItems.length ? wkRows : `<div class="dp-empty">${curWk ? 'Nada agendado pra esta semana ainda — adicione acima.' : 'Fora da janela do plano — adicione com o nº da semana.'}</div>`}</div>
+      <div class="dp-list">${wkItems.length ? wkRows : `<div class="dp-empty">${curWk ? 'Nenhuma tarefa avulsa nesta semana. Adicione acima.' : 'Fora da janela do plano — adicione com o nº da semana.'}</div>`}</div>
     </div>${looseHtml}`;
 
   // Entrada única: com nº entra direto na semana; sem nº o Claude sugere (POST /api/suggest-week)
@@ -9651,7 +9713,7 @@ function renderWeekReview() {
   const best = past.reduce((a, b) => (b.doneMs > (a ? a.doneMs : 0) ? b : a), null);
   let shortfall = null;
   for (const d of past) {
-    if (d.planMs > 0) {
+    if (d.planMs > 0 && !d.isToday) {
       const miss = d.planMs - d.doneMs;
       if (miss > 0 && (!shortfall || miss > shortfall.miss)) shortfall = { d, miss };
     }
@@ -9981,6 +10043,7 @@ function renderH2Subnav() {
     h2Active = b.dataset.h2sec;
     try { localStorage.setItem('timerH2Tab', h2Active); } catch {}
     renderH2Subnav(); renderH2Section();
+    centraNaFaixa($('#h2Subnav'), $('#h2Subnav .h2-chip.active')); pistasFaixas();
     const nav = $('#h2Subnav'); if (nav && nav.scrollIntoView) nav.scrollIntoView({ block: 'start' });
   }));
 }
@@ -10024,9 +10087,9 @@ function h2SecCalendario() {
     <p class="h2-lead">As duas earnings seasons são os picos; entre elas ficam as janelas de deep work. A cadência de revisão mantém os OKRs vivos.</p>
     ${earn}
     <div class="h2-eyebrow" style="margin:24px 0 0">Janelas de deep work</div>
-    <div class="h2-table-wrap"><table class="h2-table"><thead><tr><th>Janela</th><th>Foco</th></tr></thead><tbody>${dw}</tbody></table></div>
+    <div class="h2-table-wrap"><table class="h2-table fit"><thead><tr><th>Janela</th><th>Foco</th></tr></thead><tbody>${dw}</tbody></table></div>
     <div class="h2-eyebrow" style="margin:24px 0 0">Cadência de revisão</div>
-    <div class="h2-table-wrap"><table class="h2-table"><thead><tr><th>Frequência</th><th>Duração</th><th>Pergunta-chave</th></tr></thead><tbody>${cad}</tbody></table></div>
+    <div class="h2-table-wrap"><table class="h2-table fit"><thead><tr><th>Frequência</th><th>Duração</th><th>Pergunta-chave</th></tr></thead><tbody>${cad}</tbody></table></div>
   </div>`;
 }
 
@@ -10594,7 +10657,7 @@ function h2SecPlano(D) {
     return `<tr data-h2wk="${x.n}" style="${rowStyle}">
       <td class="mono" style="text-align:center;color:var(--text);font-weight:600">${x.n}</td>
       <td style="white-space:nowrap"><input class="h2-ta" data-h2key="wkd_${x.n}" aria-label="Datas da semana ${x.n}" value="${escapeHtml(d)}" style="min-height:0;padding:7px 9px;width:112px;font:600 11.5px var(--h2-mono)">${isNow ? '<div style="margin-top:5px"><span class="h2-badge" style="' + h2Badge(H2_TOK.purple) + '">agora</span></div>' : ''}</td>
-      <td style="min-width:280px">${h2WkTopicsHtml(w, x.n)}${itemsHtml}<div data-wkload="${x.n}">${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}</div><label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
+      <td style="min-width:280px"><div class="wk-dates-inline">${escapeHtml(d)}${isNow ? ' · agora' : ''}</div>${h2WkTopicsHtml(w, x.n)}${itemsHtml}<div data-wkload="${x.n}">${h2WeekLoadHtml(x, estRows, estFac, estRitmo)}</div><label class="wk-done-inline"><input type="checkbox" class="h2-check" data-h2check="wk_${x.n}"${isDone ? ' checked' : ''}> feito da semana</label>${D['wknote_' + x.n]
         ? `<div class="wk-ai-note">${escapeHtml(D['wknote_' + x.n])} <button type="button" class="wk-note-btn" data-wknote="${x.n}" title="Reescrever a nota">↻</button></div>`
         : (isDone ? `<div style="margin-top:6px"><button type="button" class="wk-note-btn" data-wknote="${x.n}">✎ nota da semana</button></div>` : '')}</td>
       <td style="white-space:nowrap"><button data-h2wkt="${x.n}" title="Clique para trocar o tipo" style="${h2Badge(tok)};cursor:pointer;font-family:inherit">${escapeHtml(t)}</button></td>
@@ -10640,7 +10703,7 @@ function h2SecPlano(D) {
     ${itemsCard}
     <div id="h2LoadSum">${h2PlanLoadSumHtml(estRows, estFac, estRitmo)}</div>
     <div class="h2-ticker" id="h2PlanProgress" style="margin:14px 0 4px">${done} de ${total} semanas concluídas</div>
-    <div class="h2-table-wrap"><table class="h2-table"><thead><tr>
+    <div class="h2-table-wrap"><table class="h2-table h2-wkplan"><thead><tr>
       <th style="text-align:center">Sem.</th><th>Datas</th><th>O que fazer nesta semana</th><th>Tipo</th><th style="text-align:center">Feito</th>
     </tr></thead><tbody>${rows}</tbody></table></div>
   </div>`;
@@ -10716,7 +10779,7 @@ function h2FechamentoText() {
   const L = [];
   L.push(`FECHAMENTO DO SEMESTRE — ${F.start} a ${F.endCap}`);
   L.push('');
-  L.push(`Total de foco: ${fmt1(F.totalMs / 3600000)}h em ${F.weeks.length} semanas (média ${fmt1(F.totalMs / 3600000 / Math.max(1, F.weeks.length))}h/sem).`);
+  L.push(`Total de foco: ${fmt1(F.totalMs / 3600000)}h em ${F.weeks.length} ${F.weeks.length === 1 ? 'semana' : 'semanas'} (média ${fmt1(F.totalMs / 3600000 / Math.max(1, F.weeks.length))}h/sem).`);
   L.push('');
   L.push('HORAS POR CATEGORIA (entregue · média semanal vs. alvo):');
   const cats = Object.keys(F.hoursByCat).sort((a, b) => F.hoursByCat[b] - F.hoursByCat[a]);
@@ -10745,6 +10808,7 @@ function h2FechamentoText() {
 }
 function h2SecFechamento(D) {
   const F = h2FechamentoData(window._h2FechPrev);
+  const dBr = (k) => escapeHtml(String(k).split('-').reverse().join('/'));
   const fmt1 = (h) => (Math.round(h * 10) / 10).toString().replace('.', ',');
   const catRows = Object.keys(F.hoursByCat).sort((a, b) => F.hoursByCat[b] - F.hoursByCat[a]).map(c => {
     const done = F.hoursByCat[c] / 3600000;
@@ -10758,11 +10822,12 @@ function h2SecFechamento(D) {
   const notes = F.weeks.filter(w => w.note).map(w =>
     `<div class="h2-card"><div class="h2-card-h">Semana ${w.n} <span class="h2-note" style="font-weight:400">· ${escapeHtml(w.d)}</span></div><div class="h2-note" style="color:var(--text-muted)">${escapeHtml(w.note)}</div></div>`).join('');
   return `<div class="h2-sec">
-    <div class="h2-card">
-      <div class="h2-card-h">Fechamento · ${escapeHtml(F.start)} → ${escapeHtml(F.endCap)}</div>
+    <div class="h2-eyebrow">08 · o que o período entregou</div>
+    <h1 class="h2-h1">Fechamento — ${F.start.slice(0, 4) === F.endCap.slice(0, 4) ? dBr(F.start).slice(0, 5) : dBr(F.start)} a ${dBr(F.endCap)}</h1>
+    <div class="h2-card" style="margin-top:16px">
       ${F.prev ? `<div class="h2-note" style="margin-bottom:8px;color:var(--warn)">${F.started ? 'Fechamento do período anterior ao plano de ' + h2Sem().label + ' (horas derivadas do histórico).' : 'O plano de ' + h2Sem().label + ' começa em ' + escapeHtml(H2_WEEKPLAN[0].d.split('–')[0]) + ' — até lá, este é o fechamento do período anterior (horas derivadas do histórico).'}</div>` : ''}
       ${F.started ? `<button type="button" class="wk-note-btn" id="h2FechToggle" style="margin-bottom:8px">${F.prev ? 'período atual ›' : '‹ período anterior'}</button>` : ''}
-      <div class="h2-note" style="margin-bottom:8px">Total de foco: <b>${fmt1(F.totalMs / 3600000)}h</b> em ${F.weeks.length} semanas (média ${fmt1(F.totalMs / 3600000 / Math.max(1, F.weeks.length))}h/sem).${F.sleepAvgH != null ? ` Sono médio ${fmt1(F.sleepAvgH)}h/noite${F.recoveryAvg != null ? ` · recovery ${F.recoveryAvg}%` : ''}.` : ''}</div>
+      <div class="h2-note" style="margin-bottom:8px">Total de foco: <b>${fmt1(F.totalMs / 3600000)}h</b> em ${F.weeks.length} ${F.weeks.length === 1 ? 'semana' : 'semanas'} (média ${fmt1(F.totalMs / 3600000 / Math.max(1, F.weeks.length))}h/sem).${F.sleepAvgH != null ? ` Sono médio ${fmt1(F.sleepAvgH)}h/noite${F.recoveryAvg != null ? ` · recovery ${F.recoveryAvg}%` : ''}.` : ''}</div>
       <div class="h2-note" style="color:var(--text-muted)">Recordes: dia ${formatDuration(F.rec.bestDayMs || 0)} · semana ${formatDuration(F.rec.bestWeekMs || 0)} · streak ${F.rec.bestStreak || 0}d.</div>
       <button type="button" class="sono-add-btn" id="h2CopyFechamento" style="margin-top:12px">Copiar resumo pro Notion</button>
     </div>

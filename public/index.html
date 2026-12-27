@@ -4557,9 +4557,8 @@ function computePaceDelta() {
     const list = sessions[dateKey(d)] || [];
     for (const s of list) {
       if (!s || !Number.isFinite(s.at)) continue;
-      const startTod = s.at - mid; // início relativo à meia-noite DAQUELE dia
-      if (startTod >= cutoff) continue;
-      sum += Math.min(s.durationMs || 0, Math.max(0, cutoff - startTod));
+      const endTod = s.at - mid, startTod = endTod - (s.durationMs || 0); // `at` = FIM da sessão
+      sum += Math.max(0, Math.min(endTod, cutoff) - Math.max(0, startTod));
     }
   }
   const media = sum / 28;
@@ -4590,9 +4589,9 @@ function computeGold() {
     const dt = new Date(now.getFullYear(), now.getMonth(), d);
     const k = dateKey(dt);
     const dayTotal = history[k] ? Object.values(history[k]).reduce((a, b) => a + b, 0) : 0;
-    mes += Math.max(0, dayTotal - targetForDow(dt.getDay()));
+    mes += Math.max(0, dayTotal - dayTargetMs(dt, plan));
   }
-  return { mes, hojeTarget: targetForDow(now.getDay()) };
+  return { mes, hojeTarget: dayTargetMs(now, plan) };
 }
 
 // Odômetro de carreira: total de horas da vida + próximo marco
@@ -4690,6 +4689,13 @@ function dayTargetMs(d, plan, semFeriado) {
   for (const cat in plan) h += Number((plan[cat] || [])[idx]) || 0;
   return h * 3600000;
 }
+// horas-alvo da categoria no dia d; feriado nacional = 0 (véspera B3 segue dia útil)
+function catTargetH(plan, cat, d) {
+  let hol = null; try { hol = holidayFor(dateKey(d)); } catch {}
+  if (hol && !hol.b3) return 0;
+  return Number(((plan || {})[cat] || [])[(d.getDay() + 6) % 7]) || 0;
+}
+function isHolidayOff(d) { let hol = null; try { hol = holidayFor(dateKey(d)); } catch {} return !!(hol && !hol.b3); }
 // Cadeia de combo do dia. liveStart/liveMs: sessão em andamento (ainda fora do history).
 function comboChain(list, liveStart, liveMs) {
   const ss = (list || []).filter((s) => s && Number.isFinite(s.at) && s.durationMs >= 60000).sort((a, b) => a.at - b.at);
@@ -4737,8 +4743,8 @@ function dayXpInfo(k, ctx, liveMs, liveStart) {
   const bonus = xpMiss + combo.bonus + (contratoOk ? XP_BONUS_CONTRATO : 0) + (perfeito ? XP_BONUS_PERFEITO : 0);
   const xp = xpFoco + xpRot + bonus;
   // dia "ganho" (mantém sequência): meio expediente de XP; folga sem meta e sem nada é neutra
-  const folga = alvo === 0 && !leve && xp === 0;
   const ganho = xp >= (leve ? 30 : 60);
+  const folga = folgaBase && (xp === 0 || (!!ctx.plan && !ganho));
   return { xp, xpFoco, xpRot, bonus, metaOk, contratoOk, perfeito, leve, folga, ganho, alvo, foco, missoes, combo };
 }
 let _xpCache = { min: -1, live: -1, val: null };
@@ -4750,7 +4756,8 @@ function computeXp() {
   const minuteStamp = now.getDate() * 10000 + now.getHours() * 60 + now.getMinutes();
   if (_xpCache.min === minuteStamp && _xpCache.live === Math.floor(live / 60000)) return _xpCache.val;
   const ctx = { history: loadHistory(), D: loadH2(), plan: loadWeekPlan(), sessions: loadSessions() };
-  if (ctx.plan && Object.keys(ctx.plan).length === 0) ctx.plan = null;
+  // grade vazia OU toda zerada = conta sem grade (a regra da folga na sequência depende disso)
+  if (ctx.plan && !Object.keys(ctx.plan).some((c) => (ctx.plan[c] || []).some((h) => Number(h) > 0))) ctx.plan = null;
   const hojeK = dateKey(now);
   const dias = new Set(Object.keys(ctx.history));
   for (const key in ctx.D) {
@@ -5007,9 +5014,8 @@ function computeDuel() {
   const cutoff = now.getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   for (const s of (sessions[dateKey(dEq)] || [])) {
     if (!s || !Number.isFinite(s.at)) continue;
-    const startTod = s.at - mid;
-    if (startTod >= cutoff) continue;
-    passada += Math.min(s.durationMs || 0, Math.max(0, cutoff - startTod));
+    const endTod = s.at - mid, startTod = endTod - (s.durationMs || 0); // `at` = FIM da sessão
+    passada += Math.max(0, Math.min(endTod, cutoff) - Math.max(0, startTod));
   }
   // placar do mês: semanas COMPLETAS cuja segunda cai no mês corrente
   let vit = 0, der = 0;
@@ -7099,10 +7105,19 @@ function sleepForDay(key) {
 // outro dia DA MESMA SEMANA grava override wkday_<n>_<slug> no doc h2Plan (sincroniza).
 function h2WeekDefaultDay(x) {
   const s = new Date(x.s + 'T00:00:00');
+  let def = x.e;
   for (let d = new Date(x.e + 'T00:00:00'); d >= s; d.setDate(d.getDate() - 1)) {
-    if (d.getDay() === 5) return dateKey(d);
+    if (d.getDay() === 5) { def = dateKey(d); break; }
   }
-  return x.e;
+  // feriado nacional no dia padrão (Sexta-feira Santa): recua pro dia útil anterior da semana
+  for (let d = new Date(def + 'T00:00:00'); d >= s; d.setDate(d.getDate() - 1)) {
+    const wd = d.getDay();
+    if (wd === 0 || wd === 6) continue;
+    let h = null; try { h = holidayFor(dateKey(d)); } catch {}
+    if (h && !h.b3) continue;
+    return dateKey(d);
+  }
+  return def;
 }
 function h2PlanCalKey(n, slug) { return 'wkday_' + n + '_' + slug; }
 // slug 't<hash>' (tópico) / 'i<id>' (item) → chave do estado "feito" correspondente
@@ -8261,9 +8276,9 @@ function updatePlanWeekTotal() {
   for (const cat in plan) {
     const arr = plan[cat] || [];
     for (let i = 0; i < 7; i++) total += (arr[i] || 0);
-    todayPlan += (arr[todayIdx] || 0);
+    todayPlan += catTargetH(plan, cat, new Date());
   }
-  el.innerHTML = `<span>Hoje: ${fmtH(todayPlan)} planejado</span><span>Semana: <b>${fmtH(total)}</b></span>`;
+  el.innerHTML = `<span>Hoje: ${isHolidayOff(new Date()) ? 'feriado' : fmtH(todayPlan) + ' planejado'}</span><span>Semana: <b>${fmtH(total)}</b></span>`;
 }
 
 // Card "Hoje": planejado vs realizado (lê do plano salvo + histórico)
@@ -8278,13 +8293,14 @@ function renderPlanToday() {
   // categorias relevantes: com plano hoje OU com tempo feito hoje
   const cats = [];
   const seen = new Set();
-  for (const cat in plan) if (((plan[cat] || [])[todayIdx] || 0) > 0 && !seen.has(cat)) { cats.push(cat); seen.add(cat); }
+  const hojeD = new Date(), feriadoHoje = isHolidayOff(hojeD);
+  for (const cat in plan) if (catTargetH(plan, cat, hojeD) > 0 && !seen.has(cat)) { cats.push(cat); seen.add(cat); }
   for (const cat in doneMs) if ((doneMs[cat] || 0) > 0 && !seen.has(cat)) { cats.push(cat); seen.add(cat); }
 
   if (cats.length === 0) {
     card.innerHTML = `
-      <div class="plan-today-head"><div class="plan-today-day">Hoje <small>· ${dayName}</small></div></div>
-      <div class="plan-today-empty">Sem plano para hoje ainda. Defina suas horas-alvo na grade abaixo.</div>`;
+      <div class="plan-today-head"><div class="plan-today-day">Hoje <small>· ${dayName}${feriadoHoje ? ' · feriado' : ''}</small></div></div>
+      <div class="plan-today-empty">${feriadoHoje ? 'Feriado: hoje não tem meta.' : 'Sem plano para hoje ainda. Defina suas horas-alvo na grade abaixo.'}</div>`;
     return;
   }
 
@@ -8294,7 +8310,7 @@ function renderPlanToday() {
   let plannedMs = 0, cappedDone = 0, rawDone = 0;
   for (const cat of cats) rawDone += (doneMs[cat] || 0);
   for (const cat in plan) {
-    const pMs = ((plan[cat] || [])[todayIdx] || 0) * 3600000;
+    const pMs = catTargetH(plan, cat, hojeD) * 3600000;
     if (pMs > 0) { plannedMs += pMs; cappedDone += Math.min(doneMs[cat] || 0, pMs); }
   }
   const hasPlan = plannedMs > 0;
@@ -8304,7 +8320,7 @@ function renderPlanToday() {
 
   let rows = '';
   for (const cat of cats) {
-    const pMs = ((plan[cat] || [])[todayIdx] || 0) * 3600000;
+    const pMs = catTargetH(plan, cat, hojeD) * 3600000;
     const dMs = doneMs[cat] || 0;
     const cpct = pMs > 0 ? Math.min(100, (dMs / pMs) * 100) : (dMs > 0 ? 100 : 0);
     const cdone = pMs > 0 && dMs >= pMs;
@@ -8322,7 +8338,7 @@ function renderPlanToday() {
 
   card.innerHTML = `
     <div class="plan-today-head">
-      <div class="plan-today-day">Hoje <small>· ${dayName}</small></div>
+      <div class="plan-today-day">Hoje <small>· ${dayName}${feriadoHoje ? ' · feriado' : ''}</small></div>
       <div class="plan-today-pct">${Math.round(pct)}%</div>
     </div>
     <div class="plan-today-big">${formatDuration(doneMsTotal)}${hasPlan ? ` <span class="of">/ ${formatDuration(plannedMs)}</span>` : ''}</div>
@@ -8582,7 +8598,7 @@ function renderDayPlan() {
     ${proximo ? `<button type="button" class="d2-cta" id="d2DpGo" data-d2go="1" title="${escapeHtml(M.of(proximo).txt)}"${state.running ? ' hidden' : ''}>Iniciar próximo bloco</button>` : ''}
     ${E.pool.length ? `<section class="d2-dp-sec" data-d2sec="pool">
       ${secHead('Sem dia nesta semana', E.pool)}
-      <div class="d2-dp-hint">sem ação, caem na sexta</div>
+      <div class="d2-dp-hint">sem ação, caem ${['no domingo', 'na segunda', 'na terça', 'na quarta', 'na quinta', 'na sexta', 'no sábado'][new Date(E.def + 'T12:00:00').getDay()]}</div>
       <div class="dp-list">${E.pool.map(e => row(e, 'pool')).join('')}</div>
     </section>` : ''}
     ${d2WeekStripHtml(E.n)}
@@ -9312,7 +9328,7 @@ function weekSummaryText(offset) {
     const d = new Date(monday); d.setDate(d.getDate() + i);
     const h = history[dateKey(d)] || {};
     let ms = 0; for (const c in h) ms += h[c];
-    let pm = 0; for (const c in plan) pm += ((plan[c] || [])[i] || 0) * 3600000;
+    let pm = 0; for (const c in plan) pm += catTargetH(plan, c, d) * 3600000;
     doneMs += ms; planMs += pm;
     if (pm > 0) { uteis++; if (ms >= pm) bat++; }
   }
@@ -9370,9 +9386,9 @@ function renderWeekReview() {
     const dk = dateKey(d);
     const dayHist = history[dk] || {};
     let doneMs = 0; for (const c in dayHist) doneMs += dayHist[c];
-    let planMs = 0; for (const c in plan) planMs += ((plan[c] || [])[i] || 0) * 3600000;
+    let planMs = 0; for (const c in plan) planMs += catTargetH(plan, c, d) * 3600000;
     weekDoneMs += doneMs; weekPlanMs += planMs;
-    days.push({ i, dk, doneMs, planMs, isToday: dk === todayK, isFuture: d > now && dk !== todayK });
+    days.push({ i, dk, d, doneMs, planMs, isToday: dk === todayK, isFuture: d > now && dk !== todayK });
   }
 
   // por categoria (com plano ou com algo feito na semana)
@@ -9381,7 +9397,7 @@ function renderWeekReview() {
   for (const day of days) { const h = history[day.dk] || {}; for (const c in h) if (h[c] > 0) catSet.add(c); }
   const cats = [...catSet].map(c => {
     let cdone = 0, cpl = 0;
-    for (let i = 0; i < 7; i++) { cdone += (history[days[i].dk]?.[c] || 0); cpl += ((plan[c] || [])[i] || 0) * 3600000; }
+    for (let i = 0; i < 7; i++) { cdone += (history[days[i].dk]?.[c] || 0); cpl += catTargetH(plan, c, days[i].d) * 3600000; }
     return { c, done: cdone, pl: cpl };
   }).filter(x => x.done > 0 || x.pl > 0);
 
@@ -10355,13 +10371,14 @@ function h2SecPlano(D) {
 // ===== 07 · Fechar semestre: compila o semestre inteiro (horas × alvo, execução semana
 // a semana, recordes, sono/recovery e as notas sell-side da IA arquivadas em wknote_<n>)
 // e exporta em TEXTO pronto pra colar na autoavaliação do Notion. =====
-function h2FechamentoData() {
+function h2FechamentoData(forcePrev) {
   const D = loadH2();
   const hojeK = dateKey(new Date());
   // Plano novo ainda NÃO começou (ex.: 25/dez com plano a partir de 04/jan) → o que há pra
   // fechar é o período ANTERIOR: do início do semestre-calendário passado até a véspera do
   // plano. Só dado derivado do histórico — "feita"/tipo/nota de semana eram do plano antigo.
-  const prev = H2_WEEKPLAN[0].s > hojeK && !isNaN(new Date(H2_WEEKPLAN[0].s + 'T00:00:00'));
+  const started = !(H2_WEEKPLAN[0].s > hojeK);
+  const prev = (!!forcePrev || !started) && !isNaN(new Date(H2_WEEKPLAN[0].s + 'T00:00:00'));
   let WK = H2_WEEKPLAN;
   if (prev) {
     const S = h2Sem();
@@ -10395,7 +10412,8 @@ function h2FechamentoData() {
   for (const x of WK) {
     if (x.s > endCap) break;
     let ms = 0;
-    for (let d = new Date(x.s + 'T00:00:00'); dateKey(d) <= x.e; d.setDate(d.getDate() + 1)) {
+    const fimSem = h2AddDays(x.s, 6) < endCap ? h2AddDays(x.s, 6) : endCap; // semana inteira (seg–dom), como o total
+    for (let d = new Date(x.s + 'T00:00:00'); dateKey(d) <= fimSem; d.setDate(d.getDate() + 1)) {
       const day = history[dateKey(d)] || {};
       for (const c in day) ms += day[c];
     }
@@ -10409,14 +10427,14 @@ function h2FechamentoData() {
     if (e && typeof e.recovery === 'number') { rSum += e.recovery; rN++; }
   }
   return {
-    prev, start, endCap, hoursByCat, totalMs, weeklyTargetByCat, weeks,
+    prev, started, start, endCap, hoursByCat, totalMs, weeklyTargetByCat, weeks,
     sleepAvgH: sN ? (sSum / sN / 60) : null,
     recoveryAvg: rN ? Math.round(rSum / rN) : null,
     rec: computeRecords(),
   };
 }
 function h2FechamentoText() {
-  const F = h2FechamentoData();
+  const F = h2FechamentoData(window._h2FechPrev);
   const fmt1 = (h) => (Math.round(h * 10) / 10).toString().replace('.', ',');
   const L = [];
   L.push(`FECHAMENTO DO SEMESTRE — ${F.start} a ${F.endCap}`);
@@ -10449,7 +10467,7 @@ function h2FechamentoText() {
   return L.join('\n');
 }
 function h2SecFechamento(D) {
-  const F = h2FechamentoData();
+  const F = h2FechamentoData(window._h2FechPrev);
   const fmt1 = (h) => (Math.round(h * 10) / 10).toString().replace('.', ',');
   const catRows = Object.keys(F.hoursByCat).sort((a, b) => F.hoursByCat[b] - F.hoursByCat[a]).map(c => {
     const done = F.hoursByCat[c] / 3600000;
@@ -10465,7 +10483,8 @@ function h2SecFechamento(D) {
   return `<div class="h2-sec">
     <div class="h2-card">
       <div class="h2-card-h">Fechamento · ${escapeHtml(F.start)} → ${escapeHtml(F.endCap)}</div>
-      ${F.prev ? `<div class="h2-note" style="margin-bottom:8px;color:var(--warn)">O plano de ${h2Sem().label} começa em ${escapeHtml(H2_WEEKPLAN[0].d.split('–')[0])} — até lá, este é o fechamento do período anterior (horas derivadas do histórico).</div>` : ''}
+      ${F.prev ? `<div class="h2-note" style="margin-bottom:8px;color:var(--warn)">${F.started ? 'Fechamento do período anterior ao plano de ' + h2Sem().label + ' (horas derivadas do histórico).' : 'O plano de ' + h2Sem().label + ' começa em ' + escapeHtml(H2_WEEKPLAN[0].d.split('–')[0]) + ' — até lá, este é o fechamento do período anterior (horas derivadas do histórico).'}</div>` : ''}
+      ${F.started ? `<button type="button" class="wk-note-btn" id="h2FechToggle" style="margin-bottom:8px">${F.prev ? 'período atual ›' : '‹ período anterior'}</button>` : ''}
       <div class="h2-note" style="margin-bottom:8px">Total de foco: <b>${fmt1(F.totalMs / 3600000)}h</b> em ${F.weeks.length} semanas (média ${fmt1(F.totalMs / 3600000 / Math.max(1, F.weeks.length))}h/sem).${F.sleepAvgH != null ? ` Sono médio ${fmt1(F.sleepAvgH)}h/noite${F.recoveryAvg != null ? ` · recovery ${F.recoveryAvg}%` : ''}.` : ''}</div>
       <div class="h2-note" style="color:var(--text-muted)">Recordes: dia ${formatDuration(F.rec.bestDayMs || 0)} · semana ${formatDuration(F.rec.bestWeekMs || 0)} · streak ${F.rec.bestStreak || 0}d.</div>
       <button type="button" class="sono-add-btn" id="h2CopyFechamento" style="margin-top:12px">Copiar resumo pro Notion</button>
@@ -10476,6 +10495,8 @@ function h2SecFechamento(D) {
   </div>`;
 }
 function bindH2Fechamento(c) {
+  const tg = c.querySelector('#h2FechToggle');
+  if (tg) tg.addEventListener('click', () => { window._h2FechPrev = !window._h2FechPrev; renderH2Section(); });
   const btn = c.querySelector('#h2CopyFechamento');
   if (!btn) return;
   btn.addEventListener('click', async () => {
@@ -10522,7 +10543,8 @@ async function h2GenWeekNote(wn, force) {
     const plan = loadWeekPlan();
     const targets = {};
     for (const c2 in plan) {
-      const t = (plan[c2] || []).slice(0, 5).reduce((a, b) => a + (typeof b === 'number' ? b : 0), 0);
+      let t = 0;
+      for (let d = new Date(x.s + 'T00:00:00'); dateKey(d) <= x.e; d.setDate(d.getDate() + 1)) t += catTargetH(plan, c2, d);
       if (t > 0) targets[c2] = t;
     }
     const D = loadH2();
@@ -11603,6 +11625,8 @@ function checkDayRollover() {
   try { if (typeof renderBurndown === 'function') renderBurndown(); } catch {}
   try { if (typeof renderCalendar === 'function') renderCalendar(); } catch {}
   try { if (typeof renderAgenda === 'function') renderAgenda(); } catch {}
+  // aba Semestre aberta também envelhece (semana "agora", Fechar semestre) — mesma guarda do pull
+  try { if (typeof renderH2 === 'function' && $('#semestre-panel') && $('#semestre-panel').classList.contains('active') && !isEditingField()) renderH2(); } catch {}
   return true;
 }
 setInterval(checkDayRollover, 60000); // pega a meia-noite e também o acordar do PC

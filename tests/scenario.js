@@ -1107,6 +1107,88 @@
             t('fechamento depois do fim: para no domingo da última semana', F2.endCap === '2027-07-04' && F2.weeks.length === 26 && F2.totalMs === 26 * 5 * 3600000);
             t('fechamento: usa o tipo editado da semana', F2.weeks[2].t === 'Balanços');
             t('payload da IA: semana leva datas ISO', h2WeeksPayload()[0].s === '2027-01-04' && h2WeeksPayload()[0].e === '2027-01-08');
+            // ---- 18) frente "virada" (auditoria de dez/26): cenários novos ----
+            {
+              const kS = localStorage.getItem('timerSessions'), kD = localStorage.getItem('timerH2Plan'), kHi = localStorage.getItem('timerHistory'), kW = localStorage.getItem('timerWeekPlan');
+              const rollAntes = _dayRollKey, tabAntes = document.querySelector('.tab.active'), secAntes = h2Active;
+              try {
+                localStorage.setItem('timerWeekPlan', JSON.stringify({ Trabalho: [5, 5, 5, 5, 5, 0, 0] }));
+                localStorage.setItem('timerH2Plan', JSON.stringify({ planStart: '2027-01-04', planWeeks: 26, wkw_12: 'Nota X ~6h\nModelo Y ~5h' }));
+                h2ApplyPlanConfig();
+                const mk = (skip) => { const h = {}; for (let d = new Date(2027, 0, 4); d <= new Date(2027, 1, 12); d.setDate(d.getDate() + 1)) { const k = dateKey(d), dow = d.getDay(); if (dow >= 1 && dow <= 5 && k !== '2027-02-08' && k !== '2027-02-09' && !(skip || []).includes(k)) h[k] = { Trabalho: 5 * 3600000 }; } return h; };
+                // virada-1: pouco XP em dia SEM meta (feriado/fim de semana) não é deslize
+                let h1 = mk(); h1['2027-02-08'] = { Trabalho: 25 * 60000 }; h1['2027-02-09'] = { Trabalho: 25 * 60000 };
+                localStorage.setItem('timerHistory', JSON.stringify(h1)); localStorage.setItem('timerSessions', '{}');
+                at('2027-02-10T20:00:00'); xpReset();
+                t('virada-1: 25 min em cada dia do Carnaval não zera a sequência', computeXp().streak === 26);
+                const Dp = loadH2(); Dp['rot_2027-02-06_mexer'] = 1; Dp['rot_2027-02-07_mexer'] = 1; localStorage.setItem('timerH2Plan', JSON.stringify(Dp));
+                localStorage.setItem('timerHistory', JSON.stringify(mk())); xpReset();
+                t('virada-1: uma pílula no sábado e outra no domingo não zeram a sequência', computeXp().streak === 26);
+                localStorage.setItem('timerHistory', JSON.stringify(mk(['2027-02-03', '2027-02-04']))); xpReset();
+                t('virada-1: dois dias úteis zerados na mesma semana continuam quebrando', computeXp().streak === 2);
+                // virada-3: `at` é o FIM — sessão 09:00–10:00 de ontem vale 30 min às 09:30
+                localStorage.setItem('timerHistory', JSON.stringify(mk()));
+                localStorage.setItem('timerSessions', JSON.stringify({
+                  '2027-02-09': [{ category: 'Trabalho', durationMs: 3600000, at: new Date(2027, 1, 9, 10, 0).getTime() }],
+                  '2027-02-03': [{ category: 'Trabalho', durationMs: 3600000, at: new Date(2027, 1, 3, 10, 0).getTime() }],
+                }));
+                at('2027-02-10T09:30:00'); _paceCache = { min: -1, val: null }; _dueloCache = { min: -1, val: null };
+                t('virada-3: ritmo de 28 dias conta a parte da sessão que já tinha rodado (2 sessões × 30 min)', Math.round(computePaceDelta().media * 28 / 60000) === 60);
+                t('virada-3: duelo usa o mesmo corte (seg+ter cheios + 30 min da quarta)', computeDuel().passada === 10 * 3600000 + 30 * 60000);
+                // virada-2: semana do Carnaval tem 3 dias de meta
+                at('2027-02-12T18:00:00');
+                const rs = weekSummaryText(0);
+                t('virada-2: resumo da semana desconta o feriado (15h, 3 dias)', /de 15h00/.test(rs) && /de 3\b/.test(rs.split('\n')[1]));
+                t('virada-2: ouro conta o feriado trabalhado', (() => { const hh = mk(); hh['2027-02-08'] = { Trabalho: 2 * 3600000 }; localStorage.setItem('timerHistory', JSON.stringify(hh)); const g = computeGold(); localStorage.setItem('timerHistory', JSON.stringify(mk())); return g.mes === 2 * 3600000; })());
+                at('2027-02-08T10:00:00'); renderPlanToday();
+                t('virada-2: card Hoje não cobra meta no feriado', !/\/ 5h00/.test($('#planTodayCard').textContent) && /feriado/i.test($('#planTodayCard').textContent));
+                // virada-7: dia padrão da semana 12 não cai na Sexta-feira Santa
+                t('virada-7: dia padrão recua do feriado (qui 25/mar) e segue sexta nas outras', h2WeekDefaultDay(H2_WEEKPLAN[11]) === '2027-03-25' && h2WeekDefaultDay(H2_WEEKPLAN[0]) === '2027-01-08');
+                // virada-4 e virada-6: período anterior alcançável depois de o plano começar; linhas = total
+                const hf = mk(); hf['2026-12-19'] = { CFA: 2 * 3600000 }; hf['2027-01-09'] = { CFA: 3 * 3600000 }; // dois sábados
+                localStorage.setItem('timerHistory', JSON.stringify(hf));
+                at('2027-01-20T10:00:00');
+                const Fa = h2FechamentoData(), Fp = h2FechamentoData(true);
+                t('virada-4: período anterior alcançável com o plano rodando', Fa.prev === false && Fp.prev === true && Fp.start === '2026-06-29' && Fp.endCap === '2027-01-03' && Fp.totalMs === 2 * 3600000);
+                t('virada-6: soma das linhas por semana = total (fim de semana entra)', Fa.weeks.reduce((a, w) => a + w.ms, 0) === Fa.totalMs && Fa.weeks[0].ms === 28 * 3600000);
+                // virada-5: regra fixada — sessão que cruza a meia-noite é creditada INTEIRA ao dia em que termina (at = FIM)
+                {
+                  const kAct = localStorage.getItem('timerActiveState'), kTomb = localStorage.getItem('timerStopTombstone'), kCurLS = localStorage.getItem('timerLastPushedSessionAt');
+                  const kCur = lastPushedSessionAt, kCat = state.category, realPush5 = pushToCloud;
+                  pushToCloud = () => {};
+                  try {
+                    localStorage.setItem('timerHistory', '{}'); localStorage.setItem('timerSessions', '{}');
+                    const sid5 = new Date(2026, 11, 31, 23, 50).getTime();
+                    at('2027-01-01T00:55:00');
+                    localStorage.setItem('timerActiveState', JSON.stringify({ running: true, paused: false, startedAt: sid5, totalElapsedMs: 0, durationMs: 60 * 60000, category: 'Trabalho', sessionId: sid5 }));
+                    restoreTimerState();
+                    const h5 = loadHistory(), s5 = (loadSessions()['2027-01-01'] || [])[0];
+                    t('virada-5: sessão 23:50→00:50 vai inteira para o dia em que termina', !state.running && !h5['2026-12-31'] && (h5['2027-01-01'] || {}).Trabalho === 60 * 60000 && !!s5 && s5.at === sid5 + 60 * 60000);
+                  } finally {
+                    pushToCloud = realPush5; lastPushedSessionAt = kCur; state.category = kCat;
+                    const b5 = (k, v) => { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); };
+                    b5('timerActiveState', kAct); b5('timerStopTombstone', kTomb); b5('timerLastPushedSessionAt', kCurLS);
+                    try { updateCategoryLabel(); } catch {}
+                  }
+                }
+                // virada-8: virada do dia com a aba Semestre aberta
+                at('2027-01-03T23:50:00');
+                document.querySelector('.tab[data-panel="semestre"]').click();
+                h2Active = 'plano'; renderH2Section();
+                const temAgora = () => /agora/i.test(($('#h2Content').querySelector('tr[data-h2wk="1"]') || {}).textContent || '');
+                const antesV = temAgora();
+                _dayRollKey = '2027-01-03'; at('2027-01-04T00:10:00');
+                checkDayRollover();
+                t('virada-8: virada do dia re-renderiza a aba Semestre aberta', antesV === false && temAgora() === true);
+              } finally {
+                _dayRollKey = rollAntes; h2Active = secAntes;
+                const back = (k, v) => { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); };
+                back('timerSessions', kS); back('timerH2Plan', kD); back('timerHistory', kHi); back('timerWeekPlan', kW);
+                h2ApplyPlanConfig(); xpReset(); _paceCache = { min: -1, val: null }; _dueloCache = { min: -1, val: null };
+                if (tabAntes) tabAntes.click();
+                at('2027-07-12T12:00:00');
+              }
+            }
           } finally {
             window.alert = realAlert;
             if (keepHist == null) localStorage.removeItem('timerHistory'); else localStorage.setItem('timerHistory', keepHist);

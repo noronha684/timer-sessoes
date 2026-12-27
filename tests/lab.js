@@ -72,7 +72,11 @@ function buildFixture({ seed, seedFile, guest, smoke, standalone }) {
   html = html.replace('<head>', '<head>\n' + base + '\n<script>/* LAB STUB + SEED */\n' + head + '\n</script>');
   if (smoke) {
     const sc = fs.readFileSync(path.join(__dirname, 'scenario.js'), 'utf8');
-    html = html.replace('</body>', '<script>/* SMOKE SCENARIO */\n' + sc + '\n</script>\n</body>');
+    // cenários por arquivo (tests/cenarios/*.js), como no smoke.js
+    const cdir = path.join(__dirname, 'cenarios');
+    const extras = fs.existsSync(cdir) ? fs.readdirSync(cdir).filter((f) => f.endsWith('.js')).sort()
+      .map((f) => '<script>/* CENARIO ' + f + ' */\n' + fs.readFileSync(path.join(cdir, f), 'utf8') + '\n</script>\n').join('') : '';
+    html = html.replace('</body>', extras + '<script>/* SMOKE SCENARIO */\n' + sc + '\n</script>\n</body>');
   }
   // um fixture por execução (nome único): várias instâncias podem rodar ao mesmo tempo.
   // Fica em tests/.lab/ (ignorado pelo git) — NUNCA em public/, que é o que vai pro ar.

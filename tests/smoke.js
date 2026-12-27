@@ -24,11 +24,21 @@ function buildFixture({ scenario = true } = {}) {
   html = html.replace('<head>', '<head>\n<script>/* SMOKE STUB */\n' + stub + '\n</script>');
   if (scenario) {
     const sc = fs.readFileSync(path.join(__dirname, 'scenario.js'), 'utf8');
-    html = html.replace('</body>', '<script>/* SMOKE SCENARIO */\n' + sc + '\n</script>\n</body>');
+    html = html.replace('</body>', extraScenarios() + '<script>/* SMOKE SCENARIO */\n' + sc + '\n</script>\n</body>');
   }
   const out = path.join(__dirname, 'fixture.html');
   fs.writeFileSync(out, html);
   return out;
+}
+
+// Cenários por arquivo: tests/cenarios/*.js entram ANTES do scenario.js (só se registram em
+// window.__smokeExtra; quem roda é o laço no fim do scenario.js). Um <script> por arquivo:
+// erro de sintaxe num deles não derruba os outros.
+function extraScenarios() {
+  const dir = path.join(__dirname, 'cenarios');
+  if (!fs.existsSync(dir)) return '';
+  return fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort()
+    .map((f) => '<script>/* CENARIO ' + f + ' */\n' + fs.readFileSync(path.join(dir, f), 'utf8') + '\n</script>\n').join('');
 }
 
 function freshProfile() {
@@ -56,7 +66,7 @@ if (args[0] === '--shot') {
 
 const fixture = buildFixture();
 const url = 'file:///' + fixture.replace(/\\/g, '/');
-const dom = execFileSync(CHROME, [...chromeArgs(freshProfile()), '--virtual-time-budget=8000', '--dump-dom', url], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
+const dom = execFileSync(CHROME, [...chromeArgs(freshProfile()), '--virtual-time-budget=' + (process.env.SMOKE_BUDGET || 30000), '--dump-dom', url], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
 const m = dom.match(/<div id="smokeResult">([^<]*)<\/div>/);
 if (!m) { console.error('SMOKE: sem resultado (o app quebrou antes dos cenários?)'); process.exit(1); }
 const r = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));

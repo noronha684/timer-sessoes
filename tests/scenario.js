@@ -1132,6 +1132,38 @@
     const txt = h2FechamentoText();
     t('export compila', typeof txt === 'string' && txt.includes('FECHAMENTO DO SEMESTRE'));
 
+    // Cenários por arquivo (tests/cenarios/*.js, em ordem alfabética): cada arquivo registra
+    //   (window.__smokeExtra = window.__smokeExtra || []).push({ nome: 'datas', run: async (h) => { ... } });
+    // e recebe h = { t(nome, condição), $$, sleep(ms), at(iso), clockOff() }.
+    //   at(iso): relógio simulado (troca SÓ `new Date()` sem argumentos e Date.now(), como o bloco 15).
+    // Em volta de CADA arquivo o harness guarda e devolve o localStorage inteiro, o Date real e
+    // alert/confirm/prompt, para a sessão se ainda estiver rodando e dispensa o aviso de conclusão.
+    // Estado em MEMÓRIA do app (caches, h2Active, cursores) é por conta do cenário: arme o que
+    // precisa no começo e não conte com o que o arquivo anterior deixou.
+    for (const ex of (window.__smokeExtra || [])) {
+      const RealDate = Date;
+      const realAlert = window.alert, realConfirm = window.confirm, realPrompt = window.prompt;
+      const snap = {};
+      for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); snap[k] = localStorage.getItem(k); }
+      const nome = String(ex && ex.nome || 'extra');
+      const h = {
+        t: (name, cond) => t(nome + ': ' + name, cond),
+        $$, sleep,
+        at: (iso) => { const t0 = new RealDate(iso).getTime(); window.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(t0); } static now() { return t0; } }; },
+        clockOff: () => { window.Date = RealDate; },
+      };
+      try { await ex.run(h); }
+      catch (e) { t(nome + ': quebrou — ' + String(e && e.message || e).slice(0, 200), false); }
+      finally {
+        window.Date = RealDate;
+        window.alert = realAlert; window.confirm = realConfirm; window.prompt = realPrompt;
+        try { if (state.running) $$('#stopBtn').click(); } catch {}
+        try { const al = $$('#alertOverlay'); if (al && al.classList.contains('active')) $$('#dismissAlert').click(); } catch {}
+        try { localStorage.clear(); for (const k of Object.keys(snap)) localStorage.setItem(k, snap[k]); } catch {}
+        try { h2ApplyPlanConfig(); } catch {}
+      }
+    }
+
     const div = document.createElement('div');
     div.id = 'smokeResult';
     div.textContent = JSON.stringify({ ok: R.fail.length === 0, pass: R.pass.length, fail: R.fail });

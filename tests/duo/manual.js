@@ -21,4 +21,17 @@ module.exports = [{ nome: 'manual: blocos na mesma hora e etiqueta do plano', as
     ok('e no outro aparelho', (await CEL.st()).sessions.reduce((x, y) => x + y.min, 0) === 130);
     ok('sem erro de página', ![...PC.errors, ...CEL.errors].length, [...PC.errors, ...CEL.errors]);
   } finally { await lab.close(); }
+} }, { nome: 'folga: encurtar o "até" devolve a meta dos dias a mais', async run(ok) {
+  const lab = await launch({ start: '2027-01-05T10:00' });
+  try {
+    const A = await lab.device('PC');
+    const r = await A.eval(() => {
+      const at = () => Object.keys(loadH2()).filter((k) => k.startsWith('folga_')).map((k) => k.slice(-2)).sort().join(), out = [];
+      const ate = (v) => { const e = document.getElementById('folgaAte'); e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); out.push(at()); }, liga = () => { document.getElementById('folgaBtn').click(); out.push(at()); };
+      openDayModal('2027-01-06'); liga(); ate('2027-01-15'); ate('2027-01-08'); ate(''); ate('2027-01-07'); liga(); return out;
+    });
+    ok('dias de folga a cada passo', JSON.stringify(r) === JSON.stringify(['06', '06,07,08,11,12,13,14,15', '06,07,08', '06', '06,07', '']), r);
+    ok('sem erro de página', !A.errors.length, A.errors);
+  } finally { await lab.close(); }
 } }];
+

@@ -6065,9 +6065,12 @@ function b3Base(n) {
   }
   return _b3[n].val;
 }
-const b3Env = {}; // docs enviados e ainda sem resposta: [{s: carimbo, d: doc}]
+// docs enviados e ainda sem resposta: [{s: carimbo, h: hash}]. Gravado: o app pode fechar antes da resposta
+const b3Env = (() => { let v = null; try { v = JSON.parse(localStorage.getItem('timerB3Env')); } catch {} const o = {}; for (const n in BLOB3) o[n] = v && Array.isArray(v[n]) ? v[n].filter((e) => e && e.s && e.h) : []; return o; })();
+const b3Hash = (d) => { const { _t, ...r } = d; return cegoHash(r); };
+function b3GravaEnv() { try { localStorage.setItem('timerB3Env', JSON.stringify(b3Env)); } catch {} }
 function b3SetBase(n, stamp, doc) {
-  b3Env[n] = (b3Env[n] || []).filter((e) => e.s > stamp);
+  if (b3Env[n].length) { b3Env[n] = b3Env[n].filter((e) => e.s > stamp); b3GravaEnv(); }
   try { localStorage.setItem('timerBase_' + n, JSON.stringify({ s: stamp, d: doc })); } catch {}
 }
 const b3Eq = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -6080,6 +6083,12 @@ function b3Sujo(n) { return !b3Igual(BLOB3[n][1](), b3Base(n).d); }
 function b3Carimbo(n) { return b3Base(n).s + (b3Sujo(n) ? 1 : 0); }
 const b3Id = (r) => typeof r === 'string' ? r : (r && typeof r === 'object' && (r.id || r.code)) || null;
 const b3Lista = (v) => Array.isArray(v) && v.every(b3Id) && new Set(v.map(b3Id)).size === v.length;
+// tópicos da semana são um texto só: casa por linha (mover num aparelho e escrever no outro convivem)
+function b3Linhas(b, l, s, localGanha) {
+  if (![b, l, s].every((v) => typeof v === 'string') || l === s || l === b || s === b) return null;
+  const [B, L, S] = [b, l, s].map(h2WkTopics);
+  return [B, L, S].every(b3Lista) ? merge3(B, L, S, localGanha).join('\n') : null;
+}
 // quem mudou em relação à base leva a chave (remoção inclusive); os dois mudaram: objeto desce por
 // campo, lista casa por id, exclusão × edição fica a edição, e no resto vale o gesto mais recente
 function merge3(b, l, s, localGanha) {
@@ -6089,7 +6098,7 @@ function merge3(b, l, s, localGanha) {
   if (obj(l) && obj(s)) {
     const base = obj(b) ? b : {}, out = {};
     for (const k of new Set([...Object.keys(s), ...Object.keys(l)])) {
-      const v = merge3(base[k], l[k], s[k], localGanha);
+      const v = (/^wkw_/.test(k) && b3Linhas(base[k], l[k], s[k], localGanha)) || merge3(base[k], l[k], s[k], localGanha);
       if (v !== undefined) out[k] = v;
     }
     return out;
@@ -6112,11 +6121,11 @@ function b3Rebase(n, srvDoc, srvStamp) {
   const local = BLOB3[n][1]();
   // resposta de push que se perdeu: o que o servidor mostra é um doc MEU, e a base é ele. Contra a
   // base antiga, o que eu apaguei depois de enviar voltaria.
-  const meu = (b3Env[n] || []).find((e) => e.s === srvStamp && b3Igual(e.d, srvDoc));
-  const novo = merge3(meu ? meu.d : base.d, local, srvDoc, (local._t || srvStamp) >= Math.max(srvDoc._t || 0, srvStamp));
+  const h = b3Env[n].length ? b3Hash(srvDoc) : '', meu = b3Env[n].some((e) => e.s === srvStamp && e.h === h);
+  const novo = merge3(meu ? srvDoc : base.d, local, srvDoc, (local._t || srvStamp) >= Math.max(srvDoc._t || 0, srvStamp));
   if (local._t || srvDoc._t) novo._t = Math.max(local._t || 0, srvDoc._t || 0);
-  b3SetBase(n, srvStamp, srvDoc);
-  localStorage.setItem(BLOB3[n][0], JSON.stringify(novo));
+  localStorage.setItem(BLOB3[n][0], JSON.stringify(novo)); // o doc ANTES da base: sem espaço, a exceção sai com a base
+  b3SetBase(n, srvStamp, srvDoc);                          // intacta. Ao contrário, o doc velho passava por edição minha
   blobStamps[n] = b3Carimbo(n);
   try { localStorage.setItem('timerStamps', JSON.stringify(blobStamps)); } catch {}
   return !b3Igual(novo, local);
@@ -6359,7 +6368,10 @@ function enxugarPayload(p) {
   return { p, cegos, completo };
 }
 function b3Enviou(p) {
-  for (const n in BLOB3) if (p.settings[n]) b3Env[n] = [...(b3Env[n] || []), { s: p.settings._stamps[n], d: p.settings[n] }].slice(-4);
+  for (const n in BLOB3) if (p.settings[n]) {
+    const e = { s: p.settings._stamps[n], h: b3Hash(p.settings[n]) };
+    if (!b3Env[n].some((x) => x.s === e.s && x.h === e.h)) { b3Env[n] = [...b3Env[n], e].slice(-200); b3GravaEnv(); }
+  }
 }
 // O servidor aceitou: registra o que ele passou a ter e aplica a resposta. Serve ao push e ao flush.
 function pushAceito(p, cegos, snap, timerGen) {
@@ -7996,8 +8008,9 @@ function folgaHtml(k) {
     + `<label class="folga-ate">até <input type="date" class="ev-time-input" id="folgaAte" min="${k}" aria-label="Folga até"></label>`;
 }
 // Uma escrita por gesto. Vale do dia aberto até a data do campo (no máximo 60 dias).
-function setFolga(k1, k2, on) {
+function setFolga(k1, k2, on, antes) { // antes: "até" aplicado há pouco; o que passar da data nova volta a ter meta
   const D = loadH2(), d = new Date(k1 + 'T12:00:00');
+  if (on && antes) for (const k of Object.keys(D)) if (k.startsWith('folga_') && k.slice(6) > (k2 > k1 ? k2 : k1) && k.slice(6) <= antes) delete D[k];
   for (let i = 0; i < 60; i++) {
     const k = dateKey(d);
     if (i && !(k2 && k <= k2)) break;
@@ -8014,11 +8027,15 @@ document.getElementById('daySummary').addEventListener('click', (e) => {
   if (!e.target.closest('#folgaBtn')) return;
   const ate = $('#folgaAte').value;
   setFolga(dayModalKey, ate, !isFolgaDay(dayModalKey));
+  $('#folgaAte').dataset.ate = isFolgaDay(dayModalKey) ? ate : '';
   const b = $('#folgaBtn'), on = isFolgaDay(dayModalKey);
   b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
 });
 document.getElementById('daySummary').addEventListener('change', (e) => {
-  if (e.target.id === 'folgaAte' && e.target.value > dayModalKey && isFolgaDay(dayModalKey)) setFolga(dayModalKey, e.target.value, true);
+  const t = e.target;
+  if (t.id !== 'folgaAte' || !isFolgaDay(dayModalKey) || !(t.value > dayModalKey || t.dataset.ate)) return;
+  setFolga(dayModalKey, t.value, true, t.dataset.ate);
+  t.dataset.ate = t.value;
 });
 function openDayModal(key) {
   dayModalKey = key;
@@ -12632,6 +12649,7 @@ document.addEventListener('keydown', (e) => {
 });
 // Atalhos do app (manifest shortcuts / deep links: ?tab=history, ?quickstart=50)
 (function () {
+  let atalho = false;
   try {
     const params = new URLSearchParams(location.search);
     const tab = params.get('tab');
@@ -12645,13 +12663,14 @@ document.addEventListener('keydown', (e) => {
       startBtn.click();
     }
     // consumido: sem isto uma recarga com ?quickstart na URL iniciava OUTRA sessão sozinha
-    if (tab || qs) history.replaceState(null, '', location.pathname);
+    atalho = !!(tab || qs);
+    if (atalho) history.replaceState(null, '', location.pathname);
   } catch {}
   try {
     const r = JSON.parse(sessionStorage.getItem('timerRecarga') || 'null');
     sessionStorage.removeItem('timerRecarga');
     if (r && Date.now() - r.t < 60000) {
-      const tb = r.aba && r.aba !== 'timer' && document.querySelector('.tab[data-panel="' + r.aba + '"]');
+      const tb = !atalho && r.aba && r.aba !== 'timer' && document.querySelector('.tab[data-panel="' + r.aba + '"]');
       if (tb && tb.style.display !== 'none') tb.click();
       // o render que segue o 1º pull refaz os campos da aba: o applyServerSnapshot chama de novo, até o 1º toque/tecla
       let campos = r.campos || {};
@@ -12665,7 +12684,7 @@ document.addEventListener('keydown', (e) => {
       };
       for (const ev of ['pointerdown', 'keydown']) window.addEventListener(ev, () => { campos = {}; }, { capture: true, once: true });
       window._voltaRascunho();
-      if (r.y) requestAnimationFrame(() => window.scrollTo(0, r.y));
+      if (r.y && !atalho) requestAnimationFrame(() => window.scrollTo(0, r.y));
     }
   } catch {}
 })();

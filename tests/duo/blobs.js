@@ -198,6 +198,35 @@ const T = {
     await B.eval(() => { Storage.prototype.setItem = window.__o; }); await sincroniza(lab, A, B);
     ok('liberou espaço: entrou no pull seguinte', !!(await doc(B))['rot_' + HOJE + '_almoco']);
   },
+  async 'sem espaço só para o doc: a base não anda e a edição do outro fica'(ok, lab) {
+    const A = await lab.device('PC'), B = await lab.device('CEL'); await plano(lab, A, B);
+    await B.eval(() => { const o = Storage.prototype.setItem; window.__o = o; Storage.prototype.setItem = function (k, v) { if (k === 'timerH2Plan') throw new DOMException('cheio', 'QuotaExceededError'); return o.call(this, k, v); }; });
+    await rot(A, 'almoco'); await A.sync(1800); for (let i = 0; i < 3; i++) await sincroniza(lab, A, B);
+    await B.eval(() => { Storage.prototype.setItem = window.__o; }); await sincroniza(lab, A, B);
+    for (const [q, D] of await copias(lab, A, B)) ok(q + ' ainda tem a pílula', !!D['rot_' + HOJE + '_almoco']);
+  },
+  async 'resposta perdida, desfeito e mais 5 gestos sem sinal: continua desfeito'(ok, lab) {
+    const A = await lab.device('CEL'), B = await lab.device('PC'); await plano(lab, B, A);
+    lab.server.dropResp.add('CEL'); await rot(A, 'mexer'); await A.sync(1800); lab.server.dropResp.clear(); lab.server.offline.add('CEL');
+    ok('o servidor gravou sem o app saber', !!lab.server.doc()['rot_' + HOJE + '_mexer']);
+    await rot(A, 'mexer'); await A.sync(1800); for (const k of ['sono', 'almoco', 'telas', 'revisao', 'acordar']) { await rot(A, k); await A.sync(1800); }
+    lab.server.offline.clear(); for (let i = 0; i < 3; i++) await sincroniza(lab, A, B);
+    for (const [q, D] of await copias(lab, A, B)) ok(q + ' desmarcada', !D['rot_' + HOJE + '_mexer'] && !!D['rot_' + HOJE + '_revisao']);
+  },
+  async 'fechou antes da resposta, reabriu e desfez antes do pull: continua desfeito'(ok, lab) {
+    const A = await lab.device('CEL'), B = await lab.device('PC'); await plano(lab, B, A);
+    lab.server.hold('CEL', 'sync', 'after'); await rot(A, 'mexer'); await A.settle(20); await A.closeWithPagehide(); ok('o flush chegou', !!lab.server.doc()['rot_' + HOJE + '_mexer']);
+    const h = lab.server.hold('CEL', 'snapshot', 'before'); await A.open(); await rot(A, 'mexer'); h.release(); await A.settle(300);
+    for (let i = 0; i < 3; i++) await sincroniza(lab, A, B);
+    for (const [q, D] of await copias(lab, A, B)) ok(q + ' desmarcada', !D['rot_' + HOJE + '_mexer']);
+  },
+  async 'mover tópico num aparelho e escrever na mesma semana no outro'(ok, lab) {
+    const A = await lab.device('PC'), B = await lab.device('CEL'); await plano(lab, A, B); lab.server.offline.add('CEL');
+    await A.eval(() => { const D = loadH2(); D.wkw_1 = 'Modelo ORVR3 ~8h'; D.wkw_2 += '\nLeitura do ITR ~3h'; saveH2(D); }); await A.sync(1800);
+    await B.eval(() => { const D = loadH2(); D.wkw_1 += '\nNota ~1h'; saveH2(D); }); await B.sync(1800);
+    lab.server.offline.clear(); for (let i = 0; i < 3; i++) await sincroniza(lab, A, B);
+    for (const [q, D] of await copias(lab, A, B)) ok(q + ' sem tópico repetido e com o novo', D.wkw_1 === 'Modelo ORVR3 ~8h\nNota ~1h' && D.wkw_2 === 'Valuation ~6h\nLeitura do ITR ~3h', [D.wkw_1, D.wkw_2]);
+  },
   async 'XP certo no primeiro pull de um aparelho novo'(ok, lab) {
     const A = await lab.device('PC');
     await A.eval(() => { const b = new Date(); b.setHours(8, 0, 0, 0); for (let i = 1; i <= 3; i++) saveSession('CFA', 3600000, null, b.getTime() + i * 3600000 * 1.2); }); await A.sync(1800);

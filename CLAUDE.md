@@ -188,6 +188,7 @@ Auditoria da v178 em 12 frentes, correções em paralelo e revisão adversarial.
 
 **Sincronização**
 - **Merge por chave de 3 vias** em `h2Plan` e `events` (`BLOB3`, `b3Base/b3SetBase/b3Rebase/merge3`): a base é a última versão que o servidor confirmou. Antes, o último a gravar apagava a edição do outro aparelho. Os demais blobs versionados seguem por carimbo.
+  Três regras que não podem voltar atrás: em `b3Rebase` o doc é gravado ANTES da base (sem espaço, o contrário apaga a edição do outro); `timerB3Env` guarda carimbo e hash de cada envio sem resposta, inclusive entre aberturas; tópicos da semana (`wkw_*`) casam por linha (`b3Linhas`).
 - **Envio enxuto** (`enxugarPayload`, `srvVisto` em `timerSrvVisto`): só vai o que o servidor ainda não tem; envio completo uma vez por dia. Motivo: o corpo passava do limite de 64 KB do `keepalive` e o flush no fechamento sempre falhava. `beaconPush` não passa de 60 KB.
 - **`iguais`** na resposta do push é a confirmação EXPLÍCITA de que o servidor já tem aquele valor. "Não voltou no eco" não quer dizer aceito (a API antiga não manda `iguais`). Blob versionado recusado sempre volta no eco.
 - **Pendência única** (`envio`, `envioPende`, `repetePendente`): falha de rede fica pendente, repete e aparece no painel da conta ("Envio pendente") e no ponto do chip.

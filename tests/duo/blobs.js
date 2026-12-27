@@ -173,7 +173,8 @@ const T = {
   async 'servidor recusando: espera crescente'(ok, lab) {
     const B = await lab.device('CEL'); await plano(lab, B);
     lab.server.fail.set('CEL', 413); await rot(B, 'mexer'); await B.sync(1800);
-    const n = nPush(lab, 'CEL'); await lab.advance(60 * 60000, { run: [B] }); const k = nPush(lab, 'CEL') - n;
+    // minuto a minuto: a resposta de cada tentativa é E/S real; uma hora simulada de uma vez só acaba antes de a 1ª resposta voltar em máquina rápida (dava 1 tentativa)
+    const n = nPush(lab, 'CEL'); for (let i = 0; i < 60; i++) await lab.advance(60000, { run: [B] }); const k = nPush(lab, 'CEL') - n;
     ok('413 por 1 h: 2 a 8 tentativas, não 120', k >= 2 && k <= 8, k);
     await rot(B, 'acordar'); await B.sync(1800); ok('gesto novo tenta na hora', nPush(lab, 'CEL') === n + k + 1);
     lab.server.fail.delete('CEL'); await lab.advance(16 * 60000, { run: [B] }); ok('voltou a aceitar: subiu', !!lab.server.doc()['rot_' + HOJE + '_mexer']);

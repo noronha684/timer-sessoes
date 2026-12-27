@@ -211,6 +211,11 @@ node --no-warnings tests/duo/fuzz.js         # três aparelhos, ordem aleatória
 ```
 `schema.sql` é o esquema completo do D1; `migrations/restaurar.mjs` gera a restauração a partir do backup.
 
+**Ciladas de ambiente (publicação de 27/dez no Windows do dono):**
+- **Windows com animações desligadas** faz o Chrome reportar `prefers-reduced-motion: reduce`. A regra do app põe transição de 0,01 ms em tudo e, sem tela, a transição não anda: medida feita logo depois de trocar uma classe lê o valor ANTIGO (o `gap` do gráfico do mês ficava em 8 px e "barras do mês com 7 px ou mais" falhava sempre; dois testes de foco falhavam às vezes). O `smoke.js` passa `--force-prefers-no-reduced-motion`. No app de verdade a transição termina no quadro seguinte.
+- **`tests/duo` e `tests/lab.js` no Windows:** o Playwright não está instalado no repositório. Instalar numa pasta à parte com `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright` e rodar com `NODE_PATH=<pasta>/node_modules` e `CHROME_BIN` apontando para o Chrome do sistema.
+- **Relógio simulado × E/S real:** `lab.advance(1 h)` de uma vez termina antes de a resposta de um `fetch` voltar em máquina rápida. Cenário que conta tentativas ao longo do tempo avança minuto a minuto ("servidor recusando: espera crescente" dava 1 tentativa em vez de 7).
+
 **Fora desta versão:** apagar sessão, aviso push com o app fechado, login do Google no app instalado do iPhone (usar e-mail e senha), casca 1.0.11.
 
 ## Pendências conhecidas

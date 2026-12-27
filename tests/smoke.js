@@ -50,6 +50,11 @@ function chromeArgs(profile) {
     '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions',
     '--force-device-scale-factor=2', '--window-size=460,900',
     '--user-data-dir=' + profile, // ABSOLUTO (relativo não resolve pelo cwd — cilada de 20/jul)
+    // Windows com animações desligadas faz o Chrome reportar prefers-reduced-motion: reduce. A regra
+    // do app põe transição de 0,01 ms em tudo, e sem tela a transição não anda: a medida feita logo
+    // depois de trocar uma classe lê o valor ANTIGO (barras do mês com o gap de 7 dias). O resultado
+    // do smoke não pode depender da preferência da máquina.
+    '--force-prefers-no-reduced-motion',
   ];
 }
 

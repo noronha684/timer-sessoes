@@ -174,12 +174,12 @@ async function requireUid(request) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     // Reflete o Origin permitido em TODA resposta (choke point único — os handlers
     // continuam usando corsHeaders com o default; aqui só sobrescreve o ACAO).
     const origin = request.headers.get('Origin') || '';
     const acao = ALLOWED_ORIGINS.includes(origin) ? origin : APP_ORIGIN;
-    const res = await this.route(request, env);
+    const res = await this.route(request, env, ctx);
     try { res.headers.set('Access-Control-Allow-Origin', acao); res.headers.append('Vary', 'Origin'); } catch { /* Response imutável não acontece aqui */ }
     return res;
   },
@@ -189,7 +189,7 @@ export default {
     ctx.waitUntil(backupDump(env));
   },
 
-  async route(request, env) {
+  async route(request, env, ctx) {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: corsHeaders });
     }
@@ -211,7 +211,10 @@ export default {
       // Diz quem é você (uid + se é o dono — o app usa pra decidir plano seed × plano
       // gerado em branco). Aberto a qualquer logado.
       if (path === '/api/whoami' && request.method === 'GET') {
-        return json({ uid, owner: env.OWNER_UID ? uid === env.OWNER_UID : true });
+        const owner = env.OWNER_UID ? uid === env.OWNER_UID : true;
+        // `backup` = último dump que deu certo ({at, bytes, sessions}) — só o dono vê
+        const backup = owner ? await backupStatus(env) : null;
+        return json({ uid, owner, ...(backup ? { backup } : {}) });
       }
 
       // Allowlist: dono (OWNER_UID) + convidados (ALLOWED_UIDS, uids separados por vírgula —
@@ -228,7 +231,14 @@ export default {
       if (path === '/api/week-note' && request.method === 'POST') return apiWeekNote(request, env, uid);
       if (path === '/api/whoop/connect' && request.method === 'POST') return apiWhoopConnect(request, env, uid);
       if (path === '/api/whoop/status' && request.method === 'GET') return whoopStatus(env, uid);
-      if (path === '/api/whoop/sync' && request.method === 'POST') return whoopSync(env, uid);
+      if (path === '/api/whoop/sync' && request.method === 'POST') {
+        // waitUntil: o refresh token do Whoop é de uso único. Se o app fecha no meio (o sync
+        // roda 8 s após abrir), a Cloudflare pode cancelar o pedido DEPOIS de o Whoop girar o
+        // token e ANTES de o D1 guardar o novo — e a conexão morria.
+        const p = whoopSync(env, uid);
+        if (ctx && ctx.waitUntil) ctx.waitUntil(p.catch(() => {}));
+        return await p;
+      }
       if (path === '/api/whoop/disconnect' && request.method === 'POST') return whoopDisconnect(env, uid);
 
       return json({ error: 'not found', path }, 404);
@@ -244,6 +254,15 @@ export default {
 // fora (sensível; reconectar é 1 clique). Destino: R2 (binding BACKUP) se existir;
 // senão KV (binding BACKUP_KV — R2 ainda não está habilitado na conta, jul/2026).
 // Retenção: 30 dumps mais recentes (chave YYYY-MM-DD ordena lexicográfico = cronológico).
+// O marcador do último dump bom mora FORA do prefixo backup/ (senão ocuparia uma das 30 vagas).
+const BACKUP_MARK = 'status/ultimo-backup.json';
+async function backupStatus(env) {
+  try {
+    const store = env.BACKUP || env.BACKUP_KV;
+    const v = store && await store.get(BACKUP_MARK);
+    return v ? JSON.parse(typeof v === 'string' ? v : await v.text()) : null;
+  } catch { return null; }
+}
 async function backupDump(env) {
   const store = env.BACKUP || env.BACKUP_KV;
   if (!store) { console.warn('backup: nenhum binding (BACKUP/BACKUP_KV) — pulei'); return; }
@@ -254,16 +273,24 @@ async function backupDump(env) {
       env.DB.prepare('SELECT uid, name, position FROM categories').all(),
       env.DB.prepare('SELECT uid, key, value, stamp, updated_at FROM settings').all(),
     ]);
+    // DDL junto: sem ele o dump não recria as tabelas (UNIQUE/DEFAULT só existem no banco)
+    let schema = [];
+    try {
+      schema = ((await env.DB.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL").all()).results || [])
+        .filter(o => !/^(sqlite_|_cf_)/.test(o.name));
+    } catch (e) { console.warn('backup: esquema fora do dump:', e && e.message); }
     const day = new Date().toISOString().slice(0, 10);
     const key = `backup/${day}.json`;
     const body = JSON.stringify({
       at: Date.now(),
+      schema,
       sessions: sessions.results || [],
       categories: categories.results || [],
       settings: settings.results || [],
     });
     if (isR2) await store.put(key, body, { httpMetadata: { contentType: 'application/json' } });
     else await store.put(key, body);
+    await store.put(BACKUP_MARK, JSON.stringify({ at: Date.now(), bytes: body.length, sessions: (sessions.results || []).length }));
     const list = await store.list({ prefix: 'backup/' });
     const keys = (isR2 ? (list.objects || []).map(o => o.key) : (list.keys || []).map(k => k.name)).sort();
     const excess = keys.slice(0, Math.max(0, keys.length - 30));
@@ -271,6 +298,7 @@ async function backupDump(env) {
     console.log('backup ok:', day, body.length, 'bytes;', excess.length, 'podados;', isR2 ? 'R2' : 'KV');
   } catch (e) {
     console.error('backup falhou:', e && e.stack || e);
+    throw e; // o waitUntil rejeitado marca o disparo como FALHA em Cron Events (engolido, saía como sucesso)
   }
 }
 
@@ -311,6 +339,42 @@ function bodyTooLarge(request) {
   return +(request.headers.get('content-length') || 0) > 65536;
 }
 
+// Chamada à Anthropic com teto de tempo, UMA nova tentativa em falha passageira e erro legível.
+// Devolve { data } ou { error: Response }. O `detail` em português já aparece na tela (o cliente
+// mostra detail antes de error); o corpo cru da Anthropic (billing, request-id) fica só no log.
+const AI_TIMEOUT_MS = 25000;
+async function callClaude(env, payload) {
+  for (let tentativa = 1; ; tentativa++) {
+    let status = 0;
+    try {
+      const resp = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(Number(env.AI_TIMEOUT_MS) || AI_TIMEOUT_MS),
+      });
+      if (resp.ok) return { data: await resp.json() };
+      status = resp.status;
+      console.error('anthropic error', status, (await resp.text().catch(() => '')).slice(0, 400));
+    } catch (e) {
+      const demorou = e && (e.name === 'TimeoutError' || e.name === 'AbortError');
+      console.error('anthropic falhou:', e && e.name, e && e.message);
+      return { error: demorou
+        ? json({ error: 'claude_timeout', detail: 'a IA demorou demais para responder' }, 504)
+        : json({ error: 'claude_unreachable', detail: 'sem contato com a IA agora' }, 502) };
+    }
+    if (tentativa === 1 && (status === 500 || status === 503 || status === 529)) {
+      await new Promise(r => setTimeout(r, 1000));
+      continue;
+    }
+    const detail = status === 404 ? 'o modelo de IA configurado saiu do ar: precisa atualizar a API'
+      : (status === 401 || status === 402 || status === 403) ? 'a chave da IA foi recusada ou está sem crédito'
+      : (status === 429 || status >= 500) ? 'a IA está sobrecarregada, tente daqui a pouco'
+      : 'a IA recusou o pedido (' + status + ')';
+    return { error: json({ error: 'claude_error', status, detail }, 502) };
+  }
+}
+
 async function apiSuggestWeek(request, env, uid) {
   if (!env.ANTHROPIC_API_KEY) {
     return json({ error: 'ia_nao_configurada', detail: 'Defina o secret ANTHROPIC_API_KEY no Worker da API.' }, 501);
@@ -326,7 +390,7 @@ async function apiSuggestWeek(request, env, uid) {
         .map(t => ({ id: String(t && t.id || '').slice(0, 40), text: String(t && t.text || '').trim().slice(0, 300) }))
         .filter(t => t.id && t.text)
     : null;
-  const weeks = body && Array.isArray(body.weeks) ? body.weeks.slice(0, 30) : [];
+  const weeks = body && Array.isArray(body.weeks) ? body.weeks.slice(0, 60) : []; // o plano vai até 52
   const today = body && typeof body.today === 'string' ? body.today.slice(0, 10) : '';
   if ((!task && !(tasksArr && tasksArr.length)) || !weeks.length) return json({ error: 'task (ou tasks) e weeks são obrigatórios' }, 400);
 
@@ -377,36 +441,21 @@ async function apiSuggestWeek(request, env, uid) {
     ? `Hoje é ${today}.\n\nPLANO DO SEMESTRE:\n${plano}\n\nTAREFAS A ALOCAR:\n${tasksArr.map(t => `- [${t.id}] ${t.text}`).join('\n')}\n\nEm qual semana cada tarefa deve ser feita?`
     : `Hoje é ${today}.\n\nPLANO DO SEMESTRE:\n${plano}\n\nTAREFA A ALOCAR: "${task}"\n\nEm qual semana essa tarefa deve ser feita?`;
 
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'x-api-key': env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'claude-opus-4-8',
-      max_tokens: tasksArr ? 4096 : 1024,
-      // structured output: garante que o 1º bloco de texto é JSON válido no schema
-      output_config: { effort: 'low', format: { type: 'json_schema', schema } },
-      system,
-      messages: [{ role: 'user', content: userMsg }],
-    }),
+  const { data, error } = await callClaude(env, {
+    model: 'claude-opus-4-8',
+    max_tokens: tasksArr ? 4096 : 1024,
+    // structured output: garante que o 1º bloco de texto é JSON válido no schema
+    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    system,
+    messages: [{ role: 'user', content: userMsg }],
   });
-
-  if (!resp.ok) {
-    // detail fica no log do Worker — o corpo cru da Anthropic (billing, request-id)
-    // não deve chegar na UI de convidado
-    const detail = await resp.text().catch(() => '');
-    console.error('anthropic error', resp.status, detail.slice(0, 400));
-    return json({ error: 'claude_error', status: resp.status }, 502);
-  }
-  const data = await resp.json();
+  if (error) return error;
   if (data.stop_reason === 'refusal') return json({ error: 'claude_refusal' }, 502);
   const text = (data.content || []).find(b => b.type === 'text');
   let out = null;
   try { out = JSON.parse(text.text); } catch { /* cai no erro abaixo */ }
-  const clampWeek = (w) => Math.min(Math.max(Math.round(w), 1), weeks.length); // range válido do plano
+  const ns = weeks.map(w => Number(w && w.n)).filter(Number.isFinite); // pelos nºs recebidos, não pela contagem
+  const clampWeek = (w) => Math.min(Math.max(Math.round(w), ns.length ? Math.min(...ns) : 1), ns.length ? Math.max(...ns) : weeks.length);
   if (tasksArr) {
     if (!out || !Array.isArray(out.assignments)) return json({ error: 'claude_parse' }, 502);
     const valid = new Set(tasksArr.map(t => t.id));
@@ -440,25 +489,14 @@ async function apiWeekNote(request, env, uid) {
   const system = 'Você é um analista sell-side que cobre a EXECUÇÃO SEMANAL de um profissional de buy-side (equities, setor elétrico/saneamento, estudando pro CFA). Escreva uma nota curta de research (60–110 palavras, pt-BR) avaliando a semana dele como se fosse um resultado trimestral: comece com um rating (ex.: "Reiteramos COMPRA na execução", "Rebaixamos para NEUTRO"), compare horas entregues vs alvo por categoria, cite itens entregues e perdidos, e trate o sono (e o recovery do Whoop, quando houver) como fator de risco quando relevante. Tom: research de equities — seco, quantitativo, com uma pitada de humor de mesa. Primeira pessoa do plural. Sem markdown, um parágrafo só.';
   const userMsg = `Semana ${cap(body.n, 4)} (${cap(body.dates, 40)}).\nHoras entregues por categoria: ${hours || 'n/d'}.\nHoras-alvo da semana: ${targets || 'n/d'}.\nItens/tópicos da semana:\n${lines || 'n/d'}\nSono médio no período: ${sleep ? sleep + 'h/noite' : 'n/d'}.\nRecovery médio (Whoop) no período: ${recovery != null ? recovery + '%' : 'n/d'}.\nStreak atual de dias com foco: ${cap(body.streak, 5)}.`;
   const schema = { type: 'object', properties: { note: { type: 'string', description: 'a nota, um parágrafo em pt-BR' } }, required: ['note'], additionalProperties: false };
-  const resp = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({
-      model: 'claude-opus-4-8',
-      max_tokens: 1024,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema } },
-      system,
-      messages: [{ role: 'user', content: userMsg }],
-    }),
+  const { data, error } = await callClaude(env, {
+    model: 'claude-opus-4-8',
+    max_tokens: 1024,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    system,
+    messages: [{ role: 'user', content: userMsg }],
   });
-  if (!resp.ok) {
-    // detail fica no log do Worker — o corpo cru da Anthropic (billing, request-id)
-    // não deve chegar na UI de convidado
-    const detail = await resp.text().catch(() => '');
-    console.error('anthropic error', resp.status, detail.slice(0, 400));
-    return json({ error: 'claude_error', status: resp.status }, 502);
-  }
-  const data = await resp.json();
+  if (error) return error;
   if (data.stop_reason === 'refusal') return json({ error: 'claude_refusal' }, 502);
   const text = (data.content || []).find(b => b.type === 'text');
   let out = null;
@@ -552,8 +590,8 @@ function htmlResult(title, msg, success = false) {
     `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{font-family:-apple-system,sans-serif;background:#0f0f17;color:#ededf0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;text-align:center}
     .box{max-width:340px}.icon{font-size:48px;margin-bottom:16px}h1{font-size:20px;margin:0 0 12px}p{color:#9d9db0;line-height:1.5;font-size:14px}</style></head>
-    <body><div class="box"><div class="icon">${success ? '✓' : '⚠️'}</div><h1>${safeTitle}</h1><p>${safeMsg}</p></div>
-    <script>${success ? 'setTimeout(()=>{try{window.close()}catch(e){}},3000);' : ''}</script></body></html>`,
+    <body><div class="box"><div class="icon">${success ? '✓' : '⚠️'}</div><h1>${safeTitle}</h1><p>${safeMsg}</p><p><a href="${APP_ORIGIN}/" style="color:#f2f2f0">Voltar ao app</a></p></div>
+    <script>${success ? `setTimeout(()=>{if(window.opener){try{window.close()}catch(e){}}else location.replace('${APP_ORIGIN}/')},2500);` : ''}</script></body></html>`,
     { headers: {
       'Content-Type': 'text/html; charset=utf-8',
       'Cache-Control': 'no-store',
@@ -566,31 +604,63 @@ function htmlResult(title, msg, success = false) {
   );
 }
 
-// Garante um access token válido (refresh se expirado)
+// Garante um access token válido (refresh se expirado). Devolve um destes:
+//   { token }      pronto pra usar
+//   { none }       nunca conectou
+//   { reauth }     o Whoop RECUSOU o refresh (400/401): só reconectando
+//   { transient }  Whoop fora do ar, 429, rede, ou outro pedido renovando agora: tenta depois
+// Em NENHUM caso a linha é apagada (antes, qualquer resposta não-2xx derrubava a conexão).
+// O refresh token é de uso único: a renovação é tomada por um só pedido de cada vez. A trava é o
+// próprio updated_at (linha vencida e mexida há menos de WHOOP_LEASE_MS = alguém está renovando).
+const WHOOP_LEASE_MS = 20000;
 async function getValidWhoopToken(env, uid) {
-  const row = await env.DB.prepare('SELECT * FROM whoop_tokens WHERE uid = ?').bind(uid).first();
-  if (!row) return null;
-  if (Date.now() < row.expires_at - 60000) return row.access_token;
-  // Expirou → refresh
-  if (!row.refresh_token) return null;
-  const res = await fetch(WHOOP_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'refresh_token',
-      refresh_token: row.refresh_token,
-      client_id: env.WHOOP_CLIENT_ID,
-      client_secret: env.WHOOP_CLIENT_SECRET,
-      scope: 'offline',
-    }),
-  });
-  if (!res.ok) return null;
-  const tok = await res.json();
+  const read = () => env.DB.prepare('SELECT * FROM whoop_tokens WHERE uid = ?').bind(uid).first();
+  const vale = (r) => !!r && !!r.access_token && Date.now() < r.expires_at - 60000;
+  let row = await read();
+  if (!row) return { none: true };
+  if (vale(row)) return { token: row.access_token };
+  if (!row.refresh_token) return { reauth: true };
+
+  const emUso = (r) => Date.now() - Number(r.updated_at || 0) < WHOOP_LEASE_MS;
+  const tomei = !emUso(row) && await env.DB.prepare(
+    'UPDATE whoop_tokens SET updated_at = ? WHERE uid = ? AND refresh_token = ? AND updated_at IS ? RETURNING uid'
+  ).bind(Date.now(), uid, row.refresh_token, row.updated_at).first();
+  if (!tomei) {
+    for (let i = 0; i < 6; i++) { // outro aparelho está renovando: espera o token dele (até ~3 s)
+      await new Promise(r => setTimeout(r, 500));
+      row = await read();
+      if (!row) return { none: true };
+      if (vale(row)) return { token: row.access_token };
+    }
+    return { transient: 'busy' };
+  }
+
+  let res, tok = null;
+  try {
+    res = await fetch(WHOOP_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: row.refresh_token,
+        client_id: env.WHOOP_CLIENT_ID,
+        client_secret: env.WHOOP_CLIENT_SECRET,
+        scope: 'offline',
+      }),
+    });
+    if (res.ok) tok = await res.json();
+  } catch (e) { console.error('whoop refresh: rede', e && e.message); return { transient: 0 }; }
+  if (!res.ok) {
+    console.error('whoop refresh recusado:', res.status, (await res.text().catch(() => '')).slice(0, 200));
+    return (res.status === 400 || res.status === 401) ? { reauth: true } : { transient: res.status };
+  }
+  if (!tok || !tok.access_token) return { transient: res.status };
   const expiresAt = Date.now() + (tok.expires_in || 3600) * 1000;
-  await env.DB.prepare(
+  const guarda = () => env.DB.prepare(
     'UPDATE whoop_tokens SET access_token = ?, refresh_token = ?, expires_at = ?, updated_at = ? WHERE uid = ?'
   ).bind(tok.access_token, tok.refresh_token || row.refresh_token, expiresAt, Date.now(), uid).run();
-  return tok.access_token;
+  try { await guarda(); } catch { await guarda(); } // o token velho já morreu: perder esta gravação perde a conexão
+  return { token: tok.access_token };
 }
 
 async function whoopStatus(env, uid) {
@@ -603,15 +673,19 @@ async function whoopDisconnect(env, uid) {
   return json({ ok: true });
 }
 
+// "A noite de X" = sono que começa entre o meio-dia de X e o meio-dia seguinte (BRT, UTC-3 sem
+// DST). Só a data do início fazia a noite das 00h20 colidir com a do mesmo dia às 23h30.
+function whoopNightKey(startMs) {
+  return new Date(startMs - 15 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 // Busca sleep records do Whoop e grava como settings/sleep no D1
 async function whoopSync(env, uid) {
-  const token = await getValidWhoopToken(env, uid);
-  if (!token) {
-    // Refresh morto (token revogado): apaga a linha pra status virar not-connected
-    // e o front oferecer "Conectar" de novo — senão fica preso em "Conectado" que nunca sincroniza.
-    await env.DB.prepare('DELETE FROM whoop_tokens WHERE uid = ?').bind(uid).run();
-    return json({ error: 'not_connected' }, 401);
-  }
+  const got = await getValidWhoopToken(env, uid);
+  if (got.none) return json({ error: 'not_connected' }, 401);
+  if (got.reauth) return json({ error: 'whoop_reauth' }, 401);
+  if (!got.token) return json({ error: 'whoop_unavailable', status: got.transient }, 503);
+  const token = got.token;
 
   // Tenta v2 (atual); se falhar, cai pra v1 (legado)
   let res = await fetch(`${WHOOP_API}/v2/activity/sleep?limit=25`, {
@@ -631,23 +705,23 @@ async function whoopSync(env, uid) {
   const data = await res.json();
   const records = data.records || [];
   const sleepByDate = {};
-  const dateBySleepId = {}; // id do sleep (v2) → dateKey, pra casar o recovery abaixo
+  const idByDate = {}; // dateKey → id do sleep (v2) que ficou com a noite, pra casar o recovery
+  let pageMin = Infinity; // início mais antigo que a página cobre (cochilo conta)
   for (const r of records) {
+    if (r.start) pageMin = Math.min(pageMin, new Date(r.start).getTime() || Infinity);
     if (r.nap) continue; // ignora cochilos
     const start = r.start ? new Date(r.start) : null;
     const end = r.end ? new Date(r.end) : null;
     if (!start || !end) continue;
-    // Chaveia pela data LOCAL (BRT, UTC-3 sem DST) do INÍCIO do sono = "a noite de X".
-    // Bate com o registro manual, que assume a noite = dia anterior ao acordar (openSleepModal).
-    // Antes usava end.toISOString (UTC do despertar) → divergia do manual e contava a noite 2x.
-    const dateKey = new Date(start.getTime() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+    const dateKey = whoopNightKey(start.getTime()); // "a noite de X"
     // Duração de sono = total in bed - awake time (se disponível)
     let durationMin = Math.round((end - start) / 60000);
     const stage = r.score && r.score.stage_summary;
     if (stage && typeof stage.total_awake_time_milli === 'number') {
       durationMin -= Math.round(stage.total_awake_time_milli / 60000);
     }
-    if (durationMin > 0) {
+    // dois sonos na mesma noite (acordou de madrugada e voltou a dormir): fica o mais longo
+    if (durationMin > 0 && !(sleepByDate[dateKey] && sleepByDate[dateKey].durationMin >= durationMin)) {
       sleepByDate[dateKey] = {
         durationMin,
         source: 'whoop',
@@ -655,9 +729,11 @@ async function whoopSync(env, uid) {
         start: start.getTime(),
         end: end.getTime(),
       };
-      if (r.id) dateBySleepId[r.id] = dateKey;
+      idByDate[dateKey] = r.id;
     }
   }
+  const dateBySleepId = {};
+  for (const dk in idByDate) if (idByDate[dk]) dateBySleepId[idByDate[dk]] = dk;
 
   // Recovery (v2): o escopo read:recovery sempre foi pedido no OAuth mas nunca usado.
   // Casa cada recovery com a noite pelo sleep_id e anexa score/HRV/RHR à entrada de sono.
@@ -688,11 +764,21 @@ async function whoopSync(env, uid) {
   if (existingRow && existingRow.value) {
     try { sleep = JSON.parse(existingRow.value); } catch {}
   }
-  // Remove as entradas Whoop antigas antes de regravar: como a CHAVE de data mudou
-  // (despertar→início do sono), reescrever sem limpar duplicaria a mesma noite em dois dias.
+  // A página do Whoop manda na janela que ela cobre (do início mais antigo em diante: noite
+  // corrigida ou apagada lá some aqui); o que é MAIS ANTIGO que ela fica, re-chaveado pela regra
+  // atual. Antes apagava TODAS as noites Whoop e o histórico não passava de ~3 semanas.
   // Entradas manuais (source != 'whoop') são preservadas.
-  for (const k in sleep) { if (sleep[k] && sleep[k].source === 'whoop') delete sleep[k]; }
-  Object.assign(sleep, sleepByDate);
+  const kept = {};
+  for (const k of Object.keys(sleep)) {
+    const e = sleep[k];
+    if (!e || e.source !== 'whoop') continue;
+    delete sleep[k];
+    const temInicio = typeof e.start === 'number';
+    if (temInicio ? e.start >= pageMin : (pageMin < Infinity && k >= whoopNightKey(pageMin))) continue;
+    const nk = temInicio ? whoopNightKey(e.start) : k;
+    if (!kept[nk] || (e.durationMin || 0) > (kept[nk].durationMin || 0)) kept[nk] = e;
+  }
+  sleep = { ...kept, ...sleep, ...sleepByDate };
   await env.DB.prepare(
     "INSERT INTO settings (uid, key, value, updated_at) VALUES (?, 'sleep', ?, ?) ON CONFLICT(uid, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
   ).bind(uid, JSON.stringify(sleep), Date.now()).run();
@@ -717,8 +803,8 @@ function buildSnapshot(rows) {
 
 // Carimbo do estado do servidor: maior updated_at dos settings (relógio do SERVIDOR, seguro).
 // NÃO usa started_at das sessões (vem do relógio do cliente e pode estar no futuro, o que
-// travaria o ?since=). Todo push grava settings (_stamps etc.) com updated_at=now, então
-// adições de sessão também bumpam este carimbo — nada de mudança fica invisível.
+// travaria o ?since=). Push SÓ de sessão não muda nenhum setting: quem move o carimbo é a
+// linha-sentinela '_sess' (ver o fim do apiBulkSync).
 async function serverStamp(env, uid) {
   const s = await env.DB.prepare('SELECT MAX(updated_at) AS m FROM settings WHERE uid = ?').bind(uid).first();
   return Number((s && s.m) || 0);
@@ -727,10 +813,13 @@ async function serverStamp(env, uid) {
 // sinceSessions > 0: devolve SÓ as sessões gravadas no servidor depois desse carimbo.
 // A coluna created_at (default unixepoch()*1000 — relógio do SERVIDOR, existe desde o
 // schema original) faz o papel de carimbo de chegada; nenhuma migração foi necessária.
-// O merge do cliente é aditivo, então snapshot parcial de sessões é seguro; settings e
-// categories seguem completos (pequenos). Janela de 60s de sobreposição: push no mesmo
-// segundo do serverStamp não cai no vão (o dedupe do cliente absorve o reenvio).
-async function loadFullSnapshot(env, uid, sinceSessions = 0) {
+// O merge do cliente é aditivo, então snapshot parcial de sessões é seguro. Settings: no parcial
+// vai só o que mudou desde o carimbo (o cliente trata chave ausente como "sem novidade"); o mapa
+// _stamps vai SEMPRE inteiro. Janela de 60s de sobreposição: push no mesmo segundo do
+// serverStamp não cai no vão (o dedupe do cliente absorve o reenvio).
+// clientStamps (só no push): blob versionado em que o servidor está à frente do cliente vai
+// junto mesmo sendo antigo — cura aparelho que perdeu um apply e escrita direta no D1.
+async function loadFullSnapshot(env, uid, sinceSessions = 0, clientStamps = null) {
   const partial = Number(sinceSessions) > 0;
   const sessionsQ = partial
     ? env.DB.prepare('SELECT date, category, subcategory, duration_ms, started_at FROM sessions WHERE uid = ? AND created_at >= ? ORDER BY started_at ASC').bind(uid, Number(sinceSessions) - 60000)
@@ -745,12 +834,17 @@ async function loadFullSnapshot(env, uid, sinceSessions = 0) {
   const settingsObj = {};
   const derivedStamps = {};
   for (const s of (settings.results || [])) {
-    if (s.key === '_stamps') continue; // legado: o mapa é DERIVADO da coluna stamp abaixo
+    if (s.key[0] === '_') continue; // internos do servidor (_stamps legado, _ai_<dia>, _sess)
+    const versionado = VERSIONED_BLOBS.has(s.key);
+    if (versionado) derivedStamps[s.key] = Number(s.stamp) || 0;
+    if (partial && s.key !== 'activeTimer' && Number(s.updated_at || 0) < Number(sinceSessions) - 60000
+      && !(versionado && clientStamps && derivedStamps[s.key] > (Number(clientStamps[s.key]) || 0))) continue;
+    let value; try { value = JSON.parse(s.value); } catch { value = s.value; }
     // activeTimer fóssil (>24h sem escrita — beacon de "parei" perdido no fechamento)
-    // não entra no snapshot: sem isto, devices novos adotavam uma sessão fantasma eterna
-    if (s.key === 'activeTimer' && Date.now() - Number(s.updated_at || 0) > 24 * 3600 * 1000) continue;
-    try { settingsObj[s.key] = JSON.parse(s.value); } catch { settingsObj[s.key] = s.value; }
-    if (VERSIONED_BLOBS.has(s.key)) derivedStamps[s.key] = Number(s.stamp) || 0;
+    // não entra no snapshot: sem isto, devices novos adotavam uma sessão fantasma eterna.
+    // Tombstone velho ENTRA: ensina o seq a quem ficou fora e fecha a cópia de quem não viu o "parei".
+    if (s.key === 'activeTimer' && Date.now() - Number(s.updated_at || 0) > ACTIVE_TIMER_FOSSIL_MS && !(value && value.stopped)) continue;
+    settingsObj[s.key] = value;
   }
   settingsObj._stamps = derivedStamps; // sempre coerente com os valores (mesma linha, mesma escrita)
   return {
@@ -819,7 +913,7 @@ async function apiPutCategories(request, env, uid) {
 async function apiPutSetting(request, env, uid) {
   const body = await request.json().catch(() => null);
   const { key, value } = body || {};
-  if (!validSettingKey(key) || jsonSize(value) > MAX_SETTING_BYTES) return json({ error: 'invalid body' }, 400);
+  if (!validSettingKey(key) || key[0] === '_' || jsonSize(value) > MAX_SETTING_BYTES) return json({ error: 'invalid body' }, 400);
   await env.DB.prepare(
     'INSERT INTO settings (uid, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(uid, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
   ).bind(uid, key, JSON.stringify(value), Date.now()).run();
@@ -828,6 +922,8 @@ async function apiPutSetting(request, env, uid) {
 
 // Blobs versionados por carimbo lógico (o cliente manda _stamps por blob)
 const VERSIONED_BLOBS = new Set(['tasks', 'events', 'weekPlan', 'goals', 'alarms', 'h2Plan', 'target']);
+// activeTimer sem escrita há mais que isto é fóssil: some do snapshot E deixa de barrar o portão de seq
+const ACTIVE_TIMER_FOSSIL_MS = 24 * 3600 * 1000;
 
 async function apiBulkSync(request, env, uid) {
   const body = await request.json().catch(() => null);
@@ -892,6 +988,13 @@ async function apiBulkSync(request, env, uid) {
     'INSERT INTO settings (uid, key, value, updated_at, stamp) VALUES (?, ?, ?, ?, 0) ON CONFLICT(uid, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at ' +
     'WHERE settings.value IS NOT excluded.value'
   ).bind(uid, key, JSON.stringify(value), Date.now());
+  // Sono: numa conta com Whoop o SERVIDOR é o dono das noites (whoopSync). O app manda o blob
+  // inteiro em todo push; aceitar isso devolvia noite apagada, chave antiga e histórico podado.
+  // Conta sem noite Whoop no servidor segue como antes.
+  const upsertSleep = (value) => env.DB.prepare(
+    'INSERT INTO settings (uid, key, value, updated_at, stamp) VALUES (?, ?, ?, ?, 0) ON CONFLICT(uid, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at ' +
+    "WHERE settings.value IS NOT excluded.value AND instr(settings.value, '\"source\":\"whoop\"') = 0"
+  ).bind(uid, 'sleep', JSON.stringify(value), Date.now());
   // activeTimer: LWW por SEQ LAMPORT do estado (era o "deferido" da rodada de 20/jul:
   // ordenar por updatedAt = relógio de parede reordenava pausa/retomada com skew <60s).
   // O cliente carimba cada gesto local com seq = clock lógico + 1 e adota o seq remoto no
@@ -908,10 +1011,18 @@ async function apiBulkSync(request, env, uid) {
       seq: Number.isFinite(seq) && seq > 0 ? Math.round(seq) : 0,
     };
   };
+  // Fóssil (>24 h sem escrita) não barra ninguém: o aparelho que não o viu começa com seq menor e
+  // o início dele era recusado com 200. Ao passar por cima, grava com seq = fóssil + 1: a resposta
+  // ensina o seq a quem empurrou, e o aparelho que ficou aberto o tempo todo (já viu seq maior)
+  // não descarta o estado novo como velho.
+  const seqNovo = "COALESCE(json_extract(excluded.value, '$.seq'), 0)";
+  const seqAtual = "COALESCE(json_extract(settings.value, '$.seq'), 0)";
+  const fossil = `settings.updated_at < ${Date.now() - ACTIVE_TIMER_FOSSIL_MS}`;
   const upsertActiveTimer = (value) => env.DB.prepare(
-    'INSERT INTO settings (uid, key, value, updated_at, stamp) VALUES (?, ?, ?, ?, 0) ON CONFLICT(uid, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at ' +
-    "WHERE COALESCE(json_extract(excluded.value, '$.seq'), 0) > COALESCE(json_extract(settings.value, '$.seq'), 0) " +
-    "OR (COALESCE(json_extract(excluded.value, '$.seq'), 0) = COALESCE(json_extract(settings.value, '$.seq'), 0) " +
+    'INSERT INTO settings (uid, key, value, updated_at, stamp) VALUES (?, ?, ?, ?, 0) ON CONFLICT(uid, key) DO UPDATE SET ' +
+    `value = CASE WHEN ${fossil} AND ${seqNovo} <= ${seqAtual} THEN json_set(excluded.value, '$.seq', ${seqAtual} + 1) ELSE excluded.value END, updated_at = excluded.updated_at ` +
+    `WHERE ${seqNovo} > ${seqAtual} OR ${fossil} ` +
+    `OR (${seqNovo} = ${seqAtual} ` +
     "AND COALESCE(json_extract(excluded.value, '$.updatedAt'), 0) >= MIN(COALESCE(json_extract(settings.value, '$.updatedAt'), 0), unixepoch() * 1000))"
   ).bind(uid, 'activeTimer', JSON.stringify(normalizeActiveTimer(value)), Date.now());
   const upsertVersioned = (key, value, stamp) => env.DB.prepare(
@@ -925,9 +1036,20 @@ async function apiBulkSync(request, env, uid) {
       if (key === '_stamps') continue; // não é gravado: derivado da coluna stamp no snapshot
       if (VERSIONED_BLOBS.has(key)) stmts.push(upsertVersioned(key, settings[key], Number(incStamps[key]) || 0));
       else if (key === 'activeTimer') stmts.push(upsertActiveTimer(settings[key]));
+      else if (key === 'sleep') stmts.push(upsertSleep(settings[key]));
+      else if (key[0] === '_') continue; // prefixo reservado aos internos do servidor
       else stmts.push(upsertBlind(key, settings[key]));
     }
   }
+
+  // Push SÓ de sessão (manual, reenvio de falha) não muda settings → serverStamp parado → os
+  // outros aparelhos recebiam {unchanged} e não viam a sessão. A sentinela é tocada no mesmo push,
+  // só se alguma sessão deste uid ENTROU agora (reenvio de sessão conhecida não acorda ninguém).
+  if (sessionCount > 0) stmts.push(env.DB.prepare(
+    "INSERT INTO settings (uid, key, value, updated_at, stamp) SELECT ?1, '_sess', '1', ?2, 0 " +
+    'WHERE EXISTS (SELECT 1 FROM sessions WHERE uid = ?1 AND created_at >= ?2 - 30000) ' +
+    'ON CONFLICT(uid, key) DO UPDATE SET updated_at = excluded.updated_at'
+  ).bind(uid, Date.now()));
 
   if (stmts.length > 0) await runBatches(env, stmts);
 
@@ -935,6 +1057,7 @@ async function apiBulkSync(request, env, uid) {
   // lastServerStamp dele): era o maior payload do app — todo push ecoava o histórico
   // inteiro de volta. O merge aditivo do cliente torna o parcial seguro.
   const sinceSessions = Number(body.sinceSessions) || 0;
-  const snap = await loadFullSnapshot(env, uid, sinceSessions);
+  const clientStamps = (settings && settings._stamps && typeof settings._stamps === 'object') ? settings._stamps : null;
+  const snap = await loadFullSnapshot(env, uid, sinceSessions, clientStamps);
   return json(snap);
 }

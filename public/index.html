@@ -3626,6 +3626,7 @@ window.firebaseConfig = {
       <div class="user-info" id="userInfo"></div>
       <button type="button" class="rot-pill" id="backupBtn" style="display:block;margin:0 auto 6px">Baixar backup (.json)</button>
       <div class="h2-note" id="backupInfo" style="text-align:center;margin:0 0 14px;font-size:11px"></div>
+      <div class="h2-note" id="whoopLine" style="display:none;text-align:center;margin:0 0 14px;font-size:12px">Whoop desconectado: o sono parou de entrar. <button type="button" class="d2-more" id="whoopReconnect" style="margin-left:4px">Reconectar</button></div>
       <button class="sync-danger-btn" id="disconnectBtn">Sair da conta</button>
     </div>
     <div class="h2-note" id="appVersionLine" style="margin-top:12px;font-size:11px"></div>
@@ -5899,6 +5900,13 @@ function setServerStamp(v) {
 
 // Dono ou convidado? Decide plano-seed × plano gerado; troca some/mostra a aba Semestre
 let _whoamiDone = false;
+let _nuvemBackup = null;
+function backupLinha() {
+  if (!_nuvemBackup || !(_nuvemBackup.at > 0)) return '';
+  const d = new Date(_nuvemBackup.at), dm = String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0');
+  if (Date.now() - _nuvemBackup.at > 50 * 3600000) return `<span style="color:var(--warn)">Cópia automática na nuvem parada desde ${dm}</span>`;
+  return `Cópia automática na nuvem: ${dateKey(d) === dateKey(new Date()) ? 'hoje' : dm}, ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
+}
 async function refreshWhoami() {
   if (_whoamiDone || !window.API_BASE || !syncCode) return;
   try {
@@ -5906,6 +5914,7 @@ async function refreshWhoami() {
     if (!r.ok) return;
     const j = await r.json();
     _whoamiDone = true; // só DEPOIS do body: 200 com corpo truncado deixava o done travado sem aplicar nada
+    _nuvemBackup = j.backup || null; // {at, bytes, sessions} do último dump diário que deu certo (só dono)
     const now = j.owner ? '1' : '0';
     if (localStorage.getItem('timerIsOwner') !== now) {
       try { localStorage.setItem('timerIsOwner', now); } catch {}
@@ -6493,16 +6502,15 @@ async function updateAppVersionLine() {
     if (m && ('v' + m[1]) !== local) el.textContent += ' · servidor v' + m[1] + ' — atualização pendente: feche e reabra o app';
   } catch {}
 }
-$('#syncBtn').addEventListener('click', () => {
+function abreConta() {
   $('#syncModal').classList.add('active');
   updateSyncUI();
   updateAppVersionLine();
-});
-$('#accountChip').addEventListener('click', () => {
-  $('#syncModal').classList.add('active');
-  updateSyncUI();
-  updateAppVersionLine();
-});
+  $('#backupInfo').innerHTML = backupLinha();
+  whoopLinha();
+}
+$('#syncBtn').addEventListener('click', abreConta);
+$('#accountChip').addEventListener('click', abreConta);
 $('#syncModalClose').addEventListener('click', () => $('#syncModal').classList.remove('active'));
 $('#syncModal').addEventListener('click', (e) => {
   if (e.target.id === 'syncModal') $('#syncModal').classList.remove('active');
@@ -6688,6 +6696,17 @@ function whoopUid() {
   // Usa o mesmo identificador do sync (uid do Google ou código manual)
   return syncCode || null;
 }
+// Conexão caída (o Whoop recusou a renovação): única tela que o Whoop ainda tem, e só nesse caso.
+function whoopLinha() { const el = $('#whoopLine'); if (el) el.style.display = localStorage.getItem('timerWhoopReauth') === '1' ? '' : 'none'; }
+$('#whoopReconnect').addEventListener('click', async () => {
+  try {
+    const r = await fetch(`${window.API_BASE}/api/whoop/connect`, { method: 'POST', headers: await authHeaders() });
+    const j = await r.json();
+    if (!j || !j.url) throw new Error('sem url');
+    try { localStorage.removeItem('timerWhoopAutoAt'); } catch {} // na volta, puxa o sono sem esperar as 6 h
+    window.location.href = j.url;
+  } catch { $('#whoopLine').firstChild.textContent = 'Sem contato com o Whoop agora. '; }
+});
 // Puxa o sono do Whoop em segundo plano (no máx. 1x a cada 6 h). Sem Whoop conectado o
 // Worker responde not_connected e nada acontece. O carimbo vai ANTES do fetch (falha não
 // vira laço de tentativas).
@@ -6704,7 +6723,12 @@ async function whoopAutoSync() {
       headers: await authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ uid }),
     });
+    if (res.status === 429 || res.status >= 500) { whoopTentaAntes(); return; }
     const data = await res.json();
+    const tinha = () => Object.values(loadSleep()).some((n) => n && n.source === 'whoop');
+    if (res.ok) localStorage.removeItem('timerWhoopReauth');
+    else if (data && (data.error === 'whoop_reauth' || (data.error === 'not_connected' && tinha()))) localStorage.setItem('timerWhoopReauth', '1');
+    whoopLinha();
     if (data && data.ok && data.sleep) {
       const local = loadSleep();
       Object.assign(local, data.sleep);
@@ -6712,8 +6736,10 @@ async function whoopAutoSync() {
       const ap = document.getElementById('agenda-panel');
       if (typeof renderAgenda === 'function' && ap && ap.classList.contains('active')) renderAgenda();
     }
-  } catch { /* offline / sem Whoop: tenta de novo na próxima janela de 6 h */ }
+  } catch { whoopTentaAntes(); }
 }
+// Sem rede ou Whoop fora do ar: nova tentativa em 30 min, não em 6 h
+function whoopTentaAntes() { try { localStorage.setItem('timerWhoopAutoAt', String(Date.now() - 5.5 * 3600000)); } catch {} }
 setTimeout(whoopAutoSync, 8000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') whoopAutoSync(); });
 

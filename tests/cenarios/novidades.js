@@ -124,3 +124,44 @@
     h2ApplyPlanConfig(); statsDirty(); xpReset(); renderWeekPlan(); tab('timer').click(); // renderWeekPlan: tira a tabela do convidado
   },
 });
+// Painel de conta: cópia na nuvem e Whoop desconectado.
+(window.__smokeExtra = window.__smokeExtra || []).push({
+  nome: 'conta',
+  run: async (h) => {
+    const { t, $$, sleep } = h;
+    const fetch0 = window.fetch, api0 = window.API_BASE, code0 = syncCode, bk0 = _nuvemBackup, authed = document.body.classList.contains('authed');
+    window.API_BASE = 'https://api.teste'; syncCode = 'teste'; document.body.classList.add('authed');
+    localStorage.setItem('timerIsOwner', '1'); h2ApplyPlanConfig();
+    localStorage.setItem('timerSleep', JSON.stringify({ '2027-01-03': { durationMin: 420, source: 'whoop' } }));
+    h.at('2027-01-04T10:00:00');
+    let resp = null; const urls = [];
+    window.fetch = async (u) => { urls.push(String(u)); if (!resp) throw new TypeError('sem rede'); return new Response(JSON.stringify(resp[1]), { status: resp[0] }); };
+    const puxa = async (r) => { resp = r; localStorage.removeItem('timerWhoopAutoAt'); await whoopAutoSync(); return Number(localStorage.getItem('timerWhoopAutoAt')); };
+    const linha = () => getComputedStyle($$('#whoopLine')).display !== 'none';
+    $$('#syncModal').classList.add('active'); $$('#syncConnected').style.display = 'block';
+    const em30min = (v) => Math.round((v + 6 * 3600000 - Date.now()) / 60000) === 30;
+    t('Whoop fora do ar: tenta de novo em 30 min e não fala em desconexão', em30min(await puxa([503, { error: 'whoop_unavailable' }])) && !linha());
+    t('sem rede: idem', em30min(await puxa(null)) && !linha());
+    await puxa([401, { error: 'whoop_reauth' }]);
+    t('Whoop recusou a renovação: aparece o Reconectar', linha());
+    await puxa([200, { ok: true, sleep: { '2027-01-03': { durationMin: 430, source: 'whoop' } } }]);
+    t('voltou a sincronizar: a linha some', !linha() && loadSleep()['2027-01-03'].durationMin === 430);
+    localStorage.setItem('timerSleep', '{}');
+    await puxa([401, { error: 'not_connected' }]);
+    t('quem nunca teve Whoop não vê a linha', !linha());
+    _nuvemBackup = { at: new Date(2027, 0, 4, 6, 0).getTime() }; const hoje = backupLinha();
+    _nuvemBackup = { at: new Date(2027, 0, 1, 6, 0).getTime() }; const velho = backupLinha();
+    localStorage.setItem('timerWhoopReauth', '1');
+    const nosDois = ['#syncBtn', '#accountChip'].every((q) => {
+      $$('#syncModal').classList.remove('active'); $$('#backupInfo').textContent = ''; $$('#whoopLine').style.display = 'none';
+      $$(q).click();
+      return /parada desde/.test($$('#backupInfo').textContent) && linha();
+    });
+    t('os dois botões que abrem o painel mostram as duas linhas', nosDois);
+    localStorage.setItem('timerWhoopReauth', '0');
+    _nuvemBackup = null;
+    t('painel mostra a última cópia na nuvem e avisa se ela parou', /hoje, 06:00/.test(hoje) && /parada desde 01\/01/.test(velho) && backupLinha() === '');
+    $$('#syncModal').classList.remove('active');
+    window.fetch = fetch0; window.API_BASE = api0; syncCode = code0; _nuvemBackup = bk0; document.body.classList.toggle('authed', authed); whoopLinha(); h.clockOff(); await sleep(0);
+  },
+});

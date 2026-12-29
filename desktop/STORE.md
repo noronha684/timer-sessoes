@@ -60,3 +60,14 @@ padrão (comportamento esperado) E fornecer a conta de teste e-mail/senha.
 - **"Abrir com o Windows"** roda diferente sob MSIX (registro virtualizado) — se falhar na versão da Store, é limitação conhecida do empacotamento, não regressão da casca.
 - A versão NSIS (Setup .exe) e a da Store podem conviver instaladas — são identidades diferentes; recomendável desinstalar uma delas pra não ter dois na bandeja.
 - Testar o `.appx` localmente ANTES da Store exige assinatura própria (não vale a pena) — o caminho é validar pela NSIS (mesmo código) e mandar pra certificação.
+
+## 1.0.11 (28/dez/26): sugestão de sessão ao usar o Excel
+A casca passa a ler o **nome do programa em primeiro plano** (só o nome do executável; nunca título nem conteúdo) e **há quantos segundos o teclado e o mouse estão parados** (nunca o que foi digitado) para sugerir uma sessão quando o Excel está em uso sem timer rodando. Nada é gravado nem enviado. Vem ligada e desliga na bandeja ("Sugerir sessão ao usar o Excel").
+
+**Ordem obrigatória:** a política de privacidade vai ao ar pelo SITE (`wrangler deploy`), não pelo instalador. ANTES de submeter a 1.0.11 ou distribuir o Setup, conferir que https://timer.gnoronha.app/privacy mostra a seção "App para Windows: sugestão ao usar o Excel" (entrou no site v180). A nota abaixo afirma que a função está na política; submeter com a política antiga é motivo de reprovação (10.5.1).
+
+Na submissão, acrescentar em **Notes for certification** (além da conta de teste de sempre):
+
+> New in 1.0.11: when Microsoft Excel is the active window for about 3 minutes and no timer is running, the app shows a small card in the bottom-right corner suggesting to start a focus session ("Iniciar" starts it, "✕" dismisses it for one hour; it disappears by itself after 30 seconds). To do this the app reads only the executable name of the foreground window and the system idle time (seconds since the last keyboard or mouse input; no keystrokes are read), locally. It does not read window titles or contents, and it does not store or transmit this information. The feature can be turned off in the tray icon menu ("Sugerir sessão ao usar o Excel") and is described in the privacy policy. To see it: sign in, open Excel, type for 3 minutes. The card is not shown while a session is running or paused, and after a session ends it waits until 5 minutes have passed. To see it again right away (also after dismissing it with ✕), untick and tick the tray option "Sugerir sessão ao usar o Excel": this resets the waiting period; then keep using Excel for 3 minutes.
+
+O pacote ganhou um binário nativo (`koffi.node`, biblioteca de FFI, MIT). Se o relatório de certificação reclamar de algo ligado a ele, o caminho é `resources/app.asar.unpacked/node_modules/@koromix/koffi-win32-x64/`.

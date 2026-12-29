@@ -1,8 +1,8 @@
 {
   "name": "timer-sessoes-desktop",
   "productName": "Timer de Sessões",
-  "description": "Timer de Sessões para Windows — bandeja, atalho global e modo mini sobre timer.gnoronha.app",
-  "version": "1.0.10",
+  "description": "Timer de Sessões para Windows — bandeja, atalho global, modo mini e sugestão de sessão ao usar o Excel, sobre timer.gnoronha.app",
+  "version": "1.0.11",
   "private": true,
   "author": "Gabriel Noronha",
   "main": "main.js",
@@ -10,7 +10,8 @@
     "start": "electron .",
     "icon": "node make-icon.js",
     "dist": "node make-icon.js && electron-builder --win nsis",
-    "dist:store": "node make-icon.js && node make-appx-assets.js && electron-builder --win appx --x64"
+    "dist:store": "node make-icon.js && node make-appx-assets.js && electron-builder --win appx --x64",
+    "test": "node sugestao.test.js"
   },
   "build": {
     "appId": "app.gnoronha.timer",
@@ -24,6 +25,8 @@
       "preload.js",
       "float-preload.js",
       "float.html",
+      "foreground.js",
+      "sugestao.js",
       "icon.png"
     ],
     "win": {
@@ -50,6 +53,9 @@
       "showNameOnTiles": true,
       "artifactName": "Timer-de-Sessoes-${version}-${arch}.${ext}"
     }
+  },
+  "dependencies": {
+    "koffi": "3.3.8"
   },
   "devDependencies": {
     "electron": "^43.1.1",

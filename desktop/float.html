@@ -62,6 +62,38 @@
   .ic-stop { display: block; width: 11px; height: 11px; border-radius: 3px; background: #e0a19b; }
   .fbtn-x { background: none; color: #5b5b62; font-size: 13px; }
   .fbtn-x:hover { color: #f2ede4; background: rgba(255,255,255,0.07); }
+
+  /* Modo sugestão (1.0.11): "você está no Excel, quer começar uma sessão?". Sem anel, a
+     pergunta no lugar do relógio, e o Iniciar vira o único botão cheio do cartão. */
+  .card { position: relative; overflow: hidden; }
+  .fbtn .lbl { display: none; }
+  .card.sug { padding-left: 18px; }
+  .card.sug .ring-wrap { display: none; }
+  .card.sug .cat { color: #d9c58a; }
+  .card.sug .time {
+    font-size: 15px; letter-spacing: 0; padding: 4px 0 5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .card.sug .status {
+    text-transform: uppercase; color: #8a8a90;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .card.sug #startBtn {
+    width: auto; border-radius: 16px; padding: 0 14px 0 12px; gap: 8px;
+    background: #f2f2f0; color: #141416;
+    font: 600 12px 'Hanken Grotesk', 'Segoe UI', -apple-system, sans-serif;
+  }
+  .card.sug #startBtn:hover { background: #ffffff; }
+  .card.sug #startBtn .lbl { display: inline; }
+  .card.sug #startBtn .ic-play { border-left-color: #141416; margin-left: 0; }
+  /* linha que encolhe até o cartão sumir sozinho */
+  .sug-bar {
+    display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
+    background: rgba(242,242,240,0.32); transform-origin: left center;
+  }
+  .card.sug .sug-bar { display: block; animation: sugSome 30s linear forwards; }
+  @keyframes sugSome { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+  @media (prefers-reduced-motion: reduce) { .card.sug .sug-bar { display: none; } }
 </style>
 </head>
 <body>
@@ -79,11 +111,12 @@
     </div>
     <!-- todos escondidos até o 1º estado chegar -->
     <div class="controls">
-      <button class="fbtn" id="startBtn" title="Iniciar" style="display:none"><span class="ic-play"></span></button>
+      <button class="fbtn" id="startBtn" title="Iniciar" style="display:none"><span class="ic-play"></span><span class="lbl">Iniciar</span></button>
       <button class="fbtn" id="pauseBtn" title="Pausar" style="display:none"><span class="ic-pause"><i></i><i></i></span><span class="ic-play" style="display:none"></span></button>
       <button class="fbtn" id="stopBtn" title="Parar" style="display:none"><span class="ic-stop"></span></button>
       <button class="fbtn fbtn-x" id="closeBtn" title="Fechar flutuante">✕</button>
     </div>
+    <div class="sug-bar" id="sugBar"></div>
   </div>
 <script>
   const CIRC = 2 * Math.PI * 16;
@@ -96,8 +129,38 @@
     return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   }
 
+  // Sugestão de sessão: o main manda `sugestao` junto do estado enquanto o cartão está à vista.
+  // Com sessão rodando o campo é ignorado (a sessão manda).
+  let emSugestao = false;
+  function renderSugestao(sug) {
+    const card = document.querySelector('.card');
+    if (!emSugestao) { // só na entrada: recomeça a linha do tempo com a duração que veio do main
+      emSugestao = true;
+      $('sugBar').style.animationDuration = Math.max(1000, sug.visivelMs | 0) + 'ms';
+      card.classList.add('sug');
+    }
+    $('cat').textContent = 'NO ' + String(sug.nome || 'programa').toUpperCase() + ' HÁ ' + String(sug.tempo || '');
+    $('time').textContent = 'Começar uma sessão?';
+    $('time').classList.remove('paused');
+    const min = Math.round((st.durationMs || 0) / 60000);
+    // duração ANTES da categoria: nome comprido é cortado pelas reticências, a duração não
+    $('status').textContent = [min > 0 ? min + ' min' : '', st.category].filter(Boolean).join(' · ') || '\u00a0';
+    $('startBtn').style.display = '';
+    $('startBtn').title = min > 0 ? 'Iniciar ' + min + ' min' : 'Iniciar';
+    $('pauseBtn').style.display = 'none';
+    $('stopBtn').style.display = 'none';
+    $('closeBtn').title = 'Agora não';
+  }
+
   function render() {
     if (!st) return;
+    if (st.sugestao && !st.running) { renderSugestao(st.sugestao); return; }
+    if (emSugestao) {
+      emSugestao = false;
+      document.querySelector('.card').classList.remove('sug');
+      $('startBtn').title = 'Iniciar';
+      $('closeBtn').title = 'Fechar flutuante';
+    }
     let rem = st.remainingMs;
     if (st.running && !st.paused) rem = Math.max(0, st.remainingMs - (Date.now() - recebidoEm));
     $('time').textContent = fmt(rem);
@@ -117,26 +180,30 @@
   }
 
   let lockUntilState = 0; // durante o lockout da pausa otimista, o push velho não desfaz o visual
+  // Pausar e Parar nascem exatamente onde estava o Iniciar. Um segundo clique no mesmo ponto
+  // (clique duplo lento) parava ou pausava a sessão recém-iniciada: trava curta nos dois.
+  let lockInicio = 0;
   timerFloat.onState((s) => {
     if (s && Date.now() < lockUntilState && st) s.paused = st.paused; // segura o paused otimista
+    if (s && s.running && st && !st.running) lockInicio = Math.max(lockInicio, Date.now() + 500); // parado → rodando neste cartão
     st = s; recebidoEm = Date.now(); render();
   });
   setInterval(render, 250);
 
-  $('startBtn').addEventListener('click', () => timerFloat.action('start'));
+  $('startBtn').addEventListener('click', () => { lockInicio = Date.now() + 800; timerFloat.action('start'); });
   // Pausa OTIMISTA com trava: o visual muda na hora (a verdade chega no próximo push)
   // e 600ms de lockout evitam que o clique-duplo ansioso vire pausa+retomada.
   let lockUntil = 0;
   $('pauseBtn').addEventListener('click', () => {
     const t = Date.now();
-    if (t < lockUntil) return;
+    if (t < lockUntil || t < lockInicio) return;
     lockUntil = t + 600;
     lockUntilState = t + 900; // um pouco além: cobre o push que estava em voo no clique
     const querPausar = !(st && st.paused);
     if (st) { st.paused = querPausar; recebidoEm = t; render(); }
     timerFloat.action(querPausar ? 'pause' : 'resume');
   });
-  $('stopBtn').addEventListener('click', () => timerFloat.action('stop'));
+  $('stopBtn').addEventListener('click', () => { if (Date.now() < lockInicio) return; timerFloat.action('stop'); });
   $('closeBtn').addEventListener('click', () => timerFloat.action('close'));
 </script>
 </body>

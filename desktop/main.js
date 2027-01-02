@@ -176,11 +176,24 @@ function pushFloatState() {
     : lastState;
   floatWin.webContents.send('float-state', st);
 }
+// Os botões do flutuante só aparecem com o mouse em cima. No Windows a área de arrastar conta
+// como barra de título e a página não recebe :hover nela, então quem olha o cursor é o main.
+function vigiaMouse(w) {
+  let antes = false;
+  const t = setInterval(() => {
+    if (w.isDestroyed()) { clearInterval(t); return; }
+    if (!w.isVisible()) return;
+    const p = screen.getCursorScreenPoint(), b = w.getBounds();
+    const em = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+    if (em !== antes) { antes = em; w.webContents.send('float-hover', em); }
+  }, 120);
+  w.on('closed', () => clearInterval(t));
+}
 function createFloat(opts) {
   const sugestao = !!(opts && opts.sugestao);
-  const W = 372, H = 92;
+  const W = 252, H = 64; // pílula de 236×48 + 8px de respiro pra sombra
   const cfg = {
-    // barra horizontal (anel + categoria/tempo/status + controles), janela
+    // pílula (anel + tempo + categoria; botões no lugar dela com o mouse em cima), janela
     // TRANSPARENTE pros cantos arredondados do cartão aparecerem de verdade
     width: W, height: H, useContentSize: true,
     frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true,
@@ -201,6 +214,7 @@ function createFloat(opts) {
     cfg.y = Math.round(a.y + a.height - H - 12);
   }
   const w = floatWin = new BrowserWindow(cfg);
+  vigiaMouse(w);
   if (SMOKE) smokeTrace.push('float criado sugestao=' + sugestao);
   floatWin.setAlwaysOnTop(true, 'floating');
   floatWin.loadFile('float.html');
@@ -858,11 +872,11 @@ function createWindow() {
             abriu: true, amostras,
             visivel: floatWin.isVisible(), semFoco: !floatWin.isFocused(), principalComFoco: win.isFocused(),
             modo: await noFloat('document.querySelector(".card").classList.contains("sug")'),
-            rotulo: await noFloat('document.getElementById("cat").textContent'),
-            pergunta: await noFloat('document.getElementById("time").textContent'),
-            detalhe: await noFloat('document.getElementById("status").textContent'),
+            rotulo: await noFloat('document.getElementById("sugPorque").textContent'),
+            pergunta: await noFloat('document.getElementById("sugPerg").textContent'),
+            detalhe: await noFloat('document.getElementById("sugDet").textContent'),
             botao: await noFloat('(() => { const b = document.getElementById("startBtn"); const r = b.getBoundingClientRect(); return b.textContent.trim() + " " + Math.round(r.width) + "x" + Math.round(r.height) + " " + getComputedStyle(b).display; })()'),
-            cabe: await noFloat('(() => { const c = document.querySelector(".card").getBoundingClientRect(); return [...document.querySelectorAll("#cat,#time,#status,#startBtn,#closeBtn")].every((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= c.left && r.right <= c.right + 0.5 && e.scrollWidth <= e.clientWidth + 1; }); })()'),
+            cabe: await noFloat('(() => { const c = document.querySelector(".card").getBoundingClientRect(); return [...document.querySelectorAll("#sugPorque,#sugPerg,#sugDet,#startBtn,#closeBtn")].every((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.left >= c.left && r.right <= c.right + 0.5 && e.scrollWidth <= e.clientWidth + 1; }); })()'),
             canto: (() => { const b = floatWin.getBounds(), a = screen.getDisplayMatching(b).workArea; return { direita: a.x + a.width - (b.x + b.width), baixo: a.y + a.height - (b.y + b.height) }; })(),
             print: await floatWin.webContents.capturePage().then((img) => {
               const p = path.join(app.getPath('temp'), 'timer-sugestao-smoke.png');
@@ -884,7 +898,7 @@ function createWindow() {
       info.sugIniciou = {
         rodando: await win.webContents.executeJavaScript('!!state.running', true).catch(() => 'erro'),
         floatAberto: floatOpen(), floatAuto, semCartao: !sug,
-        modoSessao: await noFloat('!document.querySelector(".card").classList.contains("sug") && document.getElementById("status").textContent'),
+        modoSessao: await noFloat('!document.querySelector(".card").classList.contains("sug") && document.getElementById("pauseBtn").title'),
       };
       // 4) com sessão rodando não sugere
       lastState = await readTimerState();
@@ -899,7 +913,7 @@ function createWindow() {
       await pageStartGuarded();
       await espera(2600); // o poll (1 s com o flutuante aberto) percebe
       info.sugViraSessao = { tinhaCartao, semCartao: !sug, floatAberto: floatOpen(), floatAuto,
-        modoSessao: await noFloat('!document.querySelector(".card").classList.contains("sug") && document.getElementById("status").textContent') };
+        modoSessao: await noFloat('!document.querySelector(".card").classList.contains("sug") && document.getElementById("pauseBtn").title') };
       // 6) ninguém clica: some sozinha (30 s encurtados para 1,2 s) e volta em 20 min
       await paraSessao();
       motor.cfg.VISIVEL_MS = 1200;

@@ -4,122 +4,143 @@
 <meta charset="UTF-8">
 <title>Timer flutuante</title>
 <style>
+  /* Fonte do app embutida: sem ela o Windows cai na Segoe UI (OFL, hanken-grotesk-LICENSE.txt) */
+  @font-face {
+    font-family: 'Hanken Grotesk'; font-weight: 100 900;
+    src: url('hanken-grotesk.woff2') format('woff2');
+  }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { height: 100%; background: transparent; }
+  html, body { height: 100%; background: transparent; overflow: hidden; }
   body {
     font-family: 'Hanken Grotesk', 'Segoe UI', -apple-system, sans-serif;
     padding: 8px; /* respiro pra sombra do cartão (janela é transparente) */
-    -webkit-app-region: drag; /* barra inteira arrasta */
+    -webkit-app-region: drag; /* a pílula inteira arrasta */
     user-select: none; cursor: default;
   }
   .card {
+    position: relative; overflow: hidden;
     height: 100%;
-    background: #141416;
-    border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 14px;
-    box-shadow: 0 6px 24px rgba(0,0,0,0.55);
-    display: flex; align-items: center; gap: 14px;
-    padding: 0 14px 0 16px;
-    color: #f2ede4;
+    background: #0d0d0e;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 24px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+    display: flex; align-items: center; gap: 11px;
+    padding: 0 8px 0 15px;
+    color: #f2f2f0;
   }
-  .ring-wrap { position: relative; width: 40px; height: 40px; flex: none; }
-  .ring { width: 100%; height: 100%; transform: rotate(-90deg); }
-  .ring-bg { fill: none; stroke: rgba(255,255,255,0.10); stroke-width: 3.5; }
+  .ring { display: block; width: 20px; height: 20px; flex: none; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 2; }
+  .ring-bg { stroke: rgba(255,255,255,0.12); }
   .ring-fill {
-    fill: none; stroke: #f2f2f0; stroke-width: 3.5; stroke-linecap: round;
-    stroke-dasharray: 100.5; stroke-dashoffset: 0;
+    stroke: #f2f2f0; stroke-linecap: round;
+    stroke-dasharray: 100; stroke-dashoffset: 0;
     transition: stroke-dashoffset 0.5s linear, stroke 0.2s ease;
   }
-  .ring-fill.paused { stroke: #d9c58a; }
-  .info { flex: 1; min-width: 0; line-height: 1.15; }
-  .cat {
-    font-size: 9px; font-weight: 600; letter-spacing: 1.4px;
-    color: #8a8a90; text-transform: uppercase;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
+  .ring-fill.paused { stroke: #5b5b62; }
   .time {
-    font-size: 26px; font-weight: 600;
-    font-variant-numeric: tabular-nums; letter-spacing: -0.5px;
+    flex: none; font-size: 24px; font-weight: 300; line-height: 1;
+    font-variant-numeric: tabular-nums; letter-spacing: -0.4px;
+    transition: color 0.2s ease;
   }
-  .time.paused { color: #d9c58a; }
-  .status { font-size: 9px; font-weight: 600; letter-spacing: 1.2px; color: #5b5b62; }
-  .controls { display: flex; gap: 8px; align-items: center; -webkit-app-region: no-drag; flex: none; }
+  .time.paused { color: #8a8a90; }
+
+  /* Lado direito: em repouso mostra a categoria; com o mouse em cima, os botões.
+     Quem avisa do mouse é o main (classe .hover): área de arrastar não gera :hover no Windows. */
+  .side {
+    position: relative; flex: 1; min-width: 0; height: 100%;
+    display: flex; align-items: center; justify-content: flex-end;
+    -webkit-app-region: no-drag;
+  }
+  .label {
+    min-width: 0; padding-right: 9px; font-size: 11.5px; line-height: 1.2; color: #8a8a90;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: opacity 0.15s ease;
+  }
+  .controls {
+    position: absolute; right: 0; top: 0; bottom: 0;
+    display: flex; gap: 2px; align-items: center;
+    opacity: 0; pointer-events: none; transition: opacity 0.15s ease;
+  }
+  .card.hover .label, .side:hover .label, .side:has(:focus-visible) .label { opacity: 0; }
+  .card.hover .controls, .side:hover .controls, .side:has(:focus-visible) .controls { opacity: 1; pointer-events: auto; }
   .fbtn {
-    width: 32px; height: 32px; border: none; border-radius: 50%;
-    background: rgba(255,255,255,0.07); cursor: pointer;
+    width: 28px; height: 28px; border: none; border-radius: 50%;
+    background: none; cursor: pointer; flex: none;
     display: flex; align-items: center; justify-content: center;
-    color: #f2ede4;
+    color: #f2f2f0;
   }
-  .fbtn:hover { background: rgba(255,255,255,0.14); }
+  .fbtn:hover { background: rgba(255,255,255,0.10); }
+  .fbtn:focus { outline: none; }
+  .fbtn:focus-visible { outline: 1px solid #8a8a90; outline-offset: -1px; }
   /* glifos em CSS puro (unicode varia de fonte) */
   .ic-pause { display: flex; gap: 3px; }
-  .ic-pause i { display: block; width: 3px; height: 11px; background: #f2ede4; border-radius: 1px; }
+  .ic-pause i { display: block; width: 2px; height: 10px; background: currentColor; border-radius: 1px; }
   .ic-play {
     display: block; width: 0; height: 0; margin-left: 2px;
-    border-top: 6px solid transparent; border-bottom: 6px solid transparent;
-    border-left: 10px solid #9ad0a5;
+    border-top: 5px solid transparent; border-bottom: 5px solid transparent;
+    border-left: 8px solid currentColor;
   }
-  .ic-stop { display: block; width: 11px; height: 11px; border-radius: 3px; background: #e0a19b; }
-  .fbtn-x { background: none; color: #5b5b62; font-size: 13px; }
-  .fbtn-x:hover { color: #f2ede4; background: rgba(255,255,255,0.07); }
+  .ic-stop { display: block; width: 9px; height: 9px; border-radius: 2px; background: currentColor; }
+  .ic-x { position: relative; display: block; width: 10px; height: 10px; }
+  .ic-x::before, .ic-x::after {
+    content: ''; position: absolute; left: 4.5px; top: -1px; width: 1px; height: 12px; background: currentColor;
+  }
+  .ic-x::before { transform: rotate(45deg); }
+  .ic-x::after { transform: rotate(-45deg); }
+  #closeBtn { color: #8a8a90; }
+  #closeBtn:hover { color: #f2f2f0; }
 
-  /* Modo sugestão (1.0.11): "você está no Excel, quer começar uma sessão?". Sem anel, a
-     pergunta no lugar do relógio, e o Iniciar vira o único botão cheio do cartão. */
-  .card { position: relative; overflow: hidden; }
-  .fbtn .lbl { display: none; }
-  .card.sug { padding-left: 18px; }
-  .card.sug .ring-wrap { display: none; }
-  .card.sug .cat { color: #d9c58a; }
-  .card.sug .time {
-    font-size: 15px; letter-spacing: 0; padding: 4px 0 5px;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .card.sug .status {
-    text-transform: uppercase; color: #8a8a90;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .card.sug #startBtn {
-    width: auto; border-radius: 16px; padding: 0 14px 0 12px; gap: 8px;
-    background: #f2f2f0; color: #141416;
-    font: 600 12px 'Hanken Grotesk', 'Segoe UI', -apple-system, sans-serif;
-  }
+  /* Modo sugestão (1.0.11): "você está no Excel, quer começar uma sessão?". Mesma janela, sem
+     anel nem relógio; três linhas de texto e os botões sempre à vista. */
+  .sug-txt { display: none; }
+  .card.sug { padding-left: 20px; gap: 8px; }
+  .card.sug .ring, .card.sug .time, .card.sug .label { display: none; }
+  .card.sug .sug-txt { display: block; flex: 1; min-width: 0; }
+  .sug-txt div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sug-porque, .sug-det { font-size: 9.5px; line-height: 12px; color: #8a8a90; }
+  .sug-perg { font-size: 13px; line-height: 15px; font-weight: 500; }
+  .card.sug .side { flex: none; }
+  .card.sug .controls { position: static; height: 100%; opacity: 1; pointer-events: auto; }
+  .card.sug #startBtn { background: #f2f2f0; color: #0d0d0e; }
   .card.sug #startBtn:hover { background: #ffffff; }
-  .card.sug #startBtn .lbl { display: inline; }
-  .card.sug #startBtn .ic-play { border-left-color: #141416; margin-left: 0; }
   /* linha que encolhe até o cartão sumir sozinho */
   .sug-bar {
-    display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-    background: rgba(242,242,240,0.32); transform-origin: left center;
+    display: none; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+    background: rgba(242,242,240,0.45); transform-origin: left center;
   }
   .card.sug .sug-bar { display: block; animation: sugSome 30s linear forwards; }
   @keyframes sugSome { from { transform: scaleX(1); } to { transform: scaleX(0); } }
-  @media (prefers-reduced-motion: reduce) { .card.sug .sug-bar { display: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .card.sug .sug-bar { display: none; }
+    .label, .controls, .time, .ring-fill { transition: none; }
+  }
 </style>
 </head>
 <body>
   <div class="card">
-    <div class="ring-wrap">
-      <svg class="ring" viewBox="0 0 40 40">
-        <circle class="ring-bg" cx="20" cy="20" r="16"/>
-        <circle class="ring-fill" id="ring" cx="20" cy="20" r="16"/>
-      </svg>
+    <svg class="ring" viewBox="0 0 20 20" aria-hidden="true">
+      <circle class="ring-bg" cx="10" cy="10" r="9"/>
+      <circle class="ring-fill" id="ring" cx="10" cy="10" r="9" pathLength="100"/>
+    </svg>
+    <div class="time" id="time">--:--</div>
+    <div class="sug-txt">
+      <div class="sug-porque" id="sugPorque"></div>
+      <div class="sug-perg" id="sugPerg">Começar uma sessão?</div>
+      <div class="sug-det" id="sugDet"></div>
     </div>
-    <div class="info">
-      <div class="cat" id="cat">&nbsp;</div>
-      <div class="time" id="time">--:--</div>
-      <div class="status" id="status">&nbsp;</div>
-    </div>
-    <!-- todos escondidos até o 1º estado chegar -->
-    <div class="controls">
-      <button class="fbtn" id="startBtn" title="Iniciar" style="display:none"><span class="ic-play"></span><span class="lbl">Iniciar</span></button>
-      <button class="fbtn" id="pauseBtn" title="Pausar" style="display:none"><span class="ic-pause"><i></i><i></i></span><span class="ic-play" style="display:none"></span></button>
-      <button class="fbtn" id="stopBtn" title="Parar" style="display:none"><span class="ic-stop"></span></button>
-      <button class="fbtn fbtn-x" id="closeBtn" title="Fechar flutuante">✕</button>
+    <div class="side">
+      <div class="label" id="cat">&nbsp;</div>
+      <!-- todos escondidos até o 1º estado chegar -->
+      <div class="controls">
+        <button class="fbtn" id="startBtn" title="Iniciar" aria-label="Iniciar" style="display:none"><span class="ic-play"></span></button>
+        <button class="fbtn" id="pauseBtn" title="Pausar" aria-label="Pausar" style="display:none"><span class="ic-pause"><i></i><i></i></span><span class="ic-play" style="display:none"></span></button>
+        <button class="fbtn" id="stopBtn" title="Parar" aria-label="Parar" style="display:none"><span class="ic-stop"></span></button>
+        <button class="fbtn" id="closeBtn" title="Fechar flutuante" aria-label="Fechar flutuante"><span class="ic-x"></span></button>
+      </div>
     </div>
     <div class="sug-bar" id="sugBar"></div>
   </div>
 <script>
-  const CIRC = 2 * Math.PI * 16;
   const $ = (id) => document.getElementById(id);
   let st = null, recebidoEm = 0;
 
@@ -128,6 +149,8 @@
     const s = Math.max(0, Math.ceil(ms / 1000));
     return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   }
+
+  function rotulo(id, txt) { $(id).title = txt; $(id).setAttribute('aria-label', txt); }
 
   // Sugestão de sessão: o main manda `sugestao` junto do estado enquanto o cartão está à vista.
   // Com sessão rodando o campo é ignorado (a sessão manda).
@@ -139,17 +162,15 @@
       $('sugBar').style.animationDuration = Math.max(1000, sug.visivelMs | 0) + 'ms';
       card.classList.add('sug');
     }
-    $('cat').textContent = 'NO ' + String(sug.nome || 'programa').toUpperCase() + ' HÁ ' + String(sug.tempo || '');
-    $('time').textContent = 'Começar uma sessão?';
-    $('time').classList.remove('paused');
+    $('sugPorque').textContent = 'No ' + String(sug.nome || 'programa') + ' há ' + String(sug.tempo || '').toLowerCase();
     const min = Math.round((st.durationMs || 0) / 60000);
     // duração ANTES da categoria: nome comprido é cortado pelas reticências, a duração não
-    $('status').textContent = [min > 0 ? min + ' min' : '', st.category].filter(Boolean).join(' · ') || '\u00a0';
+    $('sugDet').textContent = [min > 0 ? min + ' min' : '', st.category].filter(Boolean).join(' · ') || '\u00a0';
     $('startBtn').style.display = '';
-    $('startBtn').title = min > 0 ? 'Iniciar ' + min + ' min' : 'Iniciar';
+    rotulo('startBtn', min > 0 ? 'Iniciar ' + min + ' min' : 'Iniciar');
     $('pauseBtn').style.display = 'none';
     $('stopBtn').style.display = 'none';
-    $('closeBtn').title = 'Agora não';
+    rotulo('closeBtn', 'Agora não');
   }
 
   function render() {
@@ -158,17 +179,17 @@
     if (emSugestao) {
       emSugestao = false;
       document.querySelector('.card').classList.remove('sug');
-      $('startBtn').title = 'Iniciar';
-      $('closeBtn').title = 'Fechar flutuante';
+      rotulo('startBtn', 'Iniciar');
+      rotulo('closeBtn', 'Fechar flutuante');
     }
     let rem = st.remainingMs;
     if (st.running && !st.paused) rem = Math.max(0, st.remainingMs - (Date.now() - recebidoEm));
     $('time').textContent = fmt(rem);
     $('time').classList.toggle('paused', !!st.paused);
-    $('cat').textContent = st.category ? st.category.toUpperCase() : '—';
-    $('status').textContent = !st.running ? 'PRONTO' : (st.paused ? 'PAUSADO' : 'EM ANDAMENTO');
+    // rodando é o normal e não precisa de rótulo; só a pausa toma o lugar da categoria
+    $('cat').textContent = st.running && st.paused ? 'Pausado' : (st.category || '');
     const ratio = st.durationMs > 0 ? Math.max(0, Math.min(1, rem / st.durationMs)) : 0;
-    $('ring').style.strokeDashoffset = String(CIRC * (1 - ratio));
+    $('ring').style.strokeDashoffset = String(100 * (1 - ratio));
     $('ring').classList.toggle('paused', !!st.paused);
     $('startBtn').style.display = st.running ? 'none' : '';
     $('pauseBtn').style.display = st.running ? '' : 'none';
@@ -176,7 +197,7 @@
     // ícone do pause alterna barras ⇄ play (retomar)
     $('pauseBtn').querySelector('.ic-pause').style.display = st.paused ? 'none' : 'flex';
     $('pauseBtn').querySelector('.ic-play').style.display = st.paused ? 'block' : 'none';
-    $('pauseBtn').title = st.paused ? 'Retomar' : 'Pausar';
+    rotulo('pauseBtn', st.paused ? 'Retomar' : 'Pausar');
   }
 
   let lockUntilState = 0; // durante o lockout da pausa otimista, o push velho não desfaz o visual
@@ -189,6 +210,7 @@
     st = s; recebidoEm = Date.now(); render();
   });
   setInterval(render, 250);
+  timerFloat.onHover((em) => document.querySelector('.card').classList.toggle('hover', !!em));
 
   $('startBtn').addEventListener('click', () => { lockInicio = Date.now() + 800; timerFloat.action('start'); });
   // Pausa OTIMISTA com trava: o visual muda na hora (a verdade chega no próximo push)
